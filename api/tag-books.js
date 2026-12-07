@@ -114,10 +114,12 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 4000,
+        max_tokens: 8000,
         system: SYSTEM_PROMPT,
         tools: [tagTool()],
-        tool_choice: { type: 'tool', name: TAG_TOOL_NAME },
+        // This model doesn't allow forcing a tool; the instructions ask for it instead,
+        // and an answer without the tag form is rejected below (nothing is saved).
+        tool_choice: { type: 'auto' },
         messages: [{ role: 'user', content: buildUserPrompt(books) }],
       }),
     })
@@ -126,6 +128,12 @@ export default async function handler(req, res) {
     if (!aiResponse.ok) {
       const detail = aiBody?.error?.message || `status ${aiResponse.status}`
       return sendError(res, 502, `The AI request failed (${detail}). No tags were saved for this batch.`)
+    }
+
+    const usedForm = (aiBody.content || []).some(item => item.type === 'tool_use' && item.name === TAG_TOOL_NAME)
+    if (!usedForm) {
+      console.error('tag-books: AI answered without the tag form; stop_reason =', aiBody.stop_reason)
+      return sendError(res, 502, 'The AI answered without filling in the tag form. No tags were saved — press "Tag my books" to try this batch again.')
     }
 
     // 5. Save each book's tags

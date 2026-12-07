@@ -42,6 +42,7 @@ export function tagTool() {
 }
 
 export const SYSTEM_PROMPT = `You tag books for a private reading app owned by a romance-loving reader.
+Always answer by calling the save_book_tags tool exactly once, with an entry for every book in the batch. Do not reply with plain text.
 For each book, choose tags ONLY from the allowed lists in the form.
 
 Rules:
@@ -62,7 +63,7 @@ export function buildUserPrompt(books) {
     ]
     return parts.filter(Boolean).join('\n')
   })
-  return `Tag these ${books.length} books:\n\n${lines.join('\n\n')}`
+  return `Tag these ${books.length} books, then call save_book_tags once with all ${books.length}:\n\n${lines.join('\n\n')}`
 }
 
 const onlyAllowed = (values, allowed) =>
