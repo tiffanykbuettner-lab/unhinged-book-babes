@@ -29,14 +29,15 @@ const pill = on => ({ ...button, flex: 1, background: on ? T.gold : 'transparent
 
 // book: { title, author, series, seriesPosition, isbn, cover, description, publisher, year, discoveryId }
 // editable: true for "Add it by hand" (title/author/series can be typed)
-export default function AddToTbrDialog({ book, editable = false, onClose, onAdded }) {
+// boughtIt: the book is already on your TBR and you just bought it -> owned is fixed to yes
+export default function AddToTbrDialog({ book, editable = false, boughtIt = false, initialStatus = 'want_to_read', onClose, onAdded }) {
   const [form, setForm] = useState({
     title: book?.title || '', author: book?.author || '', series: book?.series || '',
     seriesPosition: book?.seriesPosition ?? '',
   })
-  const [owned, setOwned] = useState(false)
+  const [owned, setOwned] = useState(boughtIt)
   const [format, setFormat] = useState('')
-  const [status, setStatus] = useState('want_to_read')
+  const [status, setStatus] = useState(initialStatus)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -78,7 +79,7 @@ export default function AddToTbrDialog({ book, editable = false, onClose, onAdde
         boxSizing: 'border-box',
       }}>
         <div>
-          <div style={{ color: T.gold, fontSize: '11px', letterSpacing: '0.12em', textTransform: 'uppercase' }}>Add to my TBR</div>
+          <div style={{ color: T.gold, fontSize: '11px', letterSpacing: '0.12em', textTransform: 'uppercase' }}>{boughtIt ? 'I bought it' : 'Add to my TBR'}</div>
           {!editable && (
             <>
               <h2 style={{ fontFamily: 'var(--heading)', color: T.white, margin: '4px 0 0', fontSize: '21px' }}>{form.title}</h2>
@@ -110,14 +111,15 @@ export default function AddToTbrDialog({ book, editable = false, onClose, onAdde
           </>
         )}
 
-        <div>
+        {!boughtIt && <div>
           <span style={label}>Do you own it?</span>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button type="button" aria-pressed={!owned} onClick={() => setOwned(false)} style={pill(!owned)}>Not yet</button>
             <button type="button" aria-pressed={owned} onClick={() => setOwned(true)} style={pill(owned)}>Yes, I own it</button>
           </div>
           {owned && <p style={{ color: T.muted, fontSize: '12px', margin: '6px 0 0' }}>It'll also be added to your Library.</p>}
-        </div>
+        </div>}
+        {boughtIt && <p style={{ color: T.muted, fontSize: '13px', margin: 0 }}>It'll be added to your Library in this format and stay on your TBR.</p>}
 
         <div>
           <label style={label} htmlFor="add-format">{owned ? 'Format you own' : 'Format you want to read'}</label>
@@ -139,7 +141,7 @@ export default function AddToTbrDialog({ book, editable = false, onClose, onAdde
         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
           <button type="button" disabled={saving} onClick={onClose} style={{ ...button, color: T.muted }}>Cancel</button>
           <button type="submit" disabled={saving} style={{ ...button, background: T.gold, color: '#28121f', border: 'none', fontWeight: 700 }}>
-            {saving ? 'Adding…' : 'Add to my TBR'}
+            {saving ? 'Saving…' : boughtIt ? 'Add to my Library' : 'Add to my TBR'}
           </button>
         </div>
       </form>

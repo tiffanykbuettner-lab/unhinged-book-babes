@@ -7,6 +7,7 @@ import { loadBookTags, emptyTags } from '../lib/bookTags'
 import { SPICE_LABELS } from '../lib/tagVocabulary'
 import TBRDiscoveries from '../components/TBRDiscoveries'
 import TagEditor from '../components/TagEditor'
+import AddToTbrDialog from '../components/AddToTbrDialog'
 
 const statuses = [
   { value: 'all', label: 'All books' },
@@ -53,6 +54,7 @@ export default function TBR() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editingWork, setEditingWork] = useState(null)
+  const [boughtWork, setBoughtWork] = useState(null)
 
   async function loadData() {
     setLoading(true)
@@ -384,6 +386,15 @@ export default function TBR() {
                       <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.muted }}>
                         {ownedIds.has(work.id) ? 'On my shelves' : 'Not owned yet'}
                       </span>
+                      {!ownedIds.has(work.id) && (
+                        <button
+                          type="button"
+                          onClick={() => setBoughtWork(work)}
+                          style={{ border: `1px solid ${T.gold}`, borderRadius: '999px', padding: '4px 10px', fontSize: '11px', color: T.gold, background: 'transparent', cursor: 'pointer' }}
+                        >
+                          🛍 I bought it
+                        </button>
+                      )}
                       {entry && (
                         <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.goldLight }}>
                           {statusLabels[entry.status] || entry.status}
@@ -434,6 +445,19 @@ export default function TBR() {
         </>
             )}
 
+      {boughtWork && (
+        <AddToTbrDialog
+          book={{ title: boughtWork.title, author: boughtWork.primary_author || '', series: boughtWork.series_name || '', seriesPosition: boughtWork.series_position ?? '', workId: boughtWork.id }}
+          boughtIt
+          initialStatus={entriesByWork.get(boughtWork.id)?.status || 'want_to_read'}
+          onClose={() => setBoughtWork(null)}
+          onAdded={async () => {
+            setNotice(`Added ${boughtWork.title} to your Library. 🎉`)
+            setBoughtWork(null)
+            await loadData()
+          }}
+        />
+      )}
       {editingWork && (
         <TagEditor
           work={editingWork}

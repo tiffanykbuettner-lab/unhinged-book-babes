@@ -8,7 +8,7 @@
 // creates a duplicate. No AI is called.
 //
 // Body: { title, author, series?, seriesPosition?, isbn?, cover?, description?,
-//         publisher?, year?, owned, format?, status?, discoveryId? }
+//         publisher?, year?, owned, format?, status?, discoveryId?, workId? }
 
 import { createClient } from '@supabase/supabase-js'
 import { requireAllowedReader, sendError } from './_lib/auth.js'
@@ -66,13 +66,19 @@ export default async function handler(req, res) {
   if (owned && !format) return sendError(res, 400, 'Pick the format you own.')
 
   try {
-    // 1. Find the book in the catalog (same title, ignoring "(...)" endings, same author) or create it
-    const { data: candidates, error: findError } = await admin.from('works')
+    // 1. Use the exact book when the app knows it (e.g. "I bought it" on a TBR card),
+    //    otherwise find it in the catalog (same title, ignoring "(...)" endings, same author) or create it
+    let exact = null
+    if (UUID.test(String(body.workId || ''))) {
+      const { data } = await admin.from('works').select('id, title, primary_author, description').eq('id', body.workId).maybeSingle()
+      exact = data
+    }
+    const { data: candidates, error: findError } = exact ? { data: [] } : await admin.from('works')
       .select('id, title, primary_author, description')
       .ilike('title', `${title.replace(/[%_\\]/g, ' ').slice(0, 60)}%`)
       .limit(50)
     if (findError) throw findError
-    const match = (candidates || []).find(work =>
+    const match = exact || (candidates || []).find(work =>
       key(cleanTitle(work.title)) === key(title) && (!author || !work.primary_author || key(work.primary_author) === key(author)))
 
     let workId = match?.id
