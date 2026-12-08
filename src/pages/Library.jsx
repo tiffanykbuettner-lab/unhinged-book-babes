@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import BarcodeScanner from '../components/BarcodeScanner'
 import CoverUpload from '../components/CoverUpload'
 import Autocomplete from '../components/Autocomplete'
+import EditionFilter from '../components/EditionFilter'
+import { fetchAll } from '../lib/fetchAll'
+import { buildEditionOptions, matchesEdition } from '../lib/editionFacets'
 
 export default function Library() {
   const [books, setBooks] = useState([])
@@ -16,6 +19,16 @@ export default function Library() {
   const [search, setSearch] = useState('')
   const [formatFilter, setFormatFilter] = useState('all')
   const [editionFilter, setEditionFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('recent')
+
+  const editionOptions = useMemo(() => buildEditionOptions(books), [books])
+  const filtersActive = search.trim() !== '' || formatFilter !== 'all' || editionFilter !== 'all'
+
+  function clearFilters() {
+    setSearch('')
+    setFormatFilter('all')
+    setEditionFilter('all')
+  }
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -43,15 +56,22 @@ export default function Library() {
       }
     }
     if (editionFilter !== 'all') {
-      result = result.filter(b => b.edition_name?.toLowerCase().includes(editionFilter.toLowerCase()))
+      result = result.filter(b => matchesEdition(b, editionFilter))
+    }
+    if (sortBy === 'title') {
+      result = [...result].sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+    } else if (sortBy === 'author') {
+      result = [...result].sort((a, b) => (a.author || '').localeCompare(b.author || '') || (a.title || '').localeCompare(b.title || ''))
     }
     setFiltered(result)
-  }, [search, books, formatFilter, editionFilter])
+  }, [search, books, formatFilter, editionFilter, sortBy])
 
   async function fetchBooks(userId) {
-    const { data } = await supabase
+    // Loads every book, even past Supabase's 1,000-rows-per-request limit
+    const { data } = await fetchAll(() => supabase
       .from('books').select('*').eq('owner_id', userId)
       .order('created_at', { ascending: false })
+      .order('id', { ascending: true }))
     setBooks(data || [])
     setFiltered(data || [])
     setLoading(false)
@@ -104,36 +124,29 @@ export default function Library() {
           ))}
         </div>
 
-        {books.some(b => b.edition_name) && (
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button onClick={() => setEditionFilter('all')} style={{
-              padding: '5px 12px', borderRadius: '20px', border: `1px solid ${T.goldBorder}`, cursor: 'pointer',
-              fontFamily: 'Georgia, serif', fontSize: '11px', fontWeight: 'bold',
-              background: editionFilter === 'all' ? T.goldDim : 'transparent',
-              color: editionFilter === 'all' ? T.goldLight : T.muted,
-              transition: 'all 0.2s'
-            }}> All Editions</button>
-            {[...new Set(books.filter(b => b.edition_name).map(b => {
-              const name = b.edition_name.toLowerCase()
-              if (name.includes('fairyloot')) return 'Fairyloot'
-              if (name.includes('illumicrate')) return 'Illumicrate'
-              if (name.includes('b&n') || name.includes('barnes')) return 'B&N'
-              if (name.includes('signed')) return 'Signed'
-              if (name.includes('first')) return 'First Edition'
-              return b.edition_name.split(' ').slice(0, 2).join(' ')
-            }))].map(edition => (
-              <button key={edition} onClick={() => setEditionFilter(edition)} style={{
-                padding: '5px 12px', borderRadius: '20px', border: `1px solid ${T.goldBorder}`, cursor: 'pointer',
-                fontFamily: 'Georgia, serif', fontSize: '11px', fontWeight: 'bold',
-                background: editionFilter === edition ? T.goldDim : 'transparent',
-                color: editionFilter === edition ? T.goldLight : T.muted,
-                transition: 'all 0.2s'
-              }}>
-                {edition}
-              </button>
-            ))}
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {editionOptions.length > 0 && (
+            <EditionFilter options={editionOptions} value={editionFilter} onChange={setEditionFilter} />
+          )}
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: T.muted, fontSize: '12px', fontFamily: 'Georgia, serif' }}>
+            Sort
+            <select
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value)}
+              aria-label="Sort books"
+              style={{ padding: '6px 10px', borderRadius: '20px', border: `1px solid ${T.tealBorder}`, background: T.surface, color: T.white, fontSize: '12px', fontFamily: 'Georgia, serif', cursor: 'pointer' }}
+            >
+              <option value="recent">Recently added</option>
+              <option value="title">Title A–Z</option>
+              <option value="author">Author A–Z</option>
+            </select>
+          </label>
+          {filtersActive && (
+            <button onClick={clearFilters} style={{ background: 'none', border: 'none', padding: 0, color: T.tealLight, textDecoration: 'underline', cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>
+              Clear filters
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ padding: '16px' }}>
