@@ -5,7 +5,8 @@ import { supabase } from './supabase'
 import { fetchAll } from './fetchAll'
 import { MY_TAG_SOURCE_ID } from './tagVocabulary'
 
-const emptyTags = () => ({ genre: [], trope: [], mood: [], season: [], content_warning: [], spice_level: null })
+// unsure = the AI didn't recognise the book and tagged it from its description only
+const emptyTags = () => ({ genre: [], trope: [], mood: [], season: [], content_warning: [], spice_level: null, unsure: false })
 
 export async function loadBookTags() {
   const { data, error } = await fetchAll(() => supabase
@@ -25,6 +26,7 @@ export async function loadBookTags() {
     if (row.source_id !== MY_TAG_SOURCE_ID && correctedKeys.has(`${row.work_id}|${row.metadata_key}`)) continue
     if (!tagsByWork.has(row.work_id)) tagsByWork.set(row.work_id, emptyTags())
     const tags = tagsByWork.get(row.work_id)
+    if (row.source_id !== MY_TAG_SOURCE_ID && row.confidence === 'low') tags.unsure = true
     if (row.metadata_key === 'spice_level') tags.spice_level = Number(row.value)
     else if (!tags[row.metadata_key].includes(row.value)) tags[row.metadata_key].push(row.value)
   }

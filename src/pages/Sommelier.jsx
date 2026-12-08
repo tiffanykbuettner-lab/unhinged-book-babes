@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import { fetchAll } from '../lib/fetchAll'
+import { loadBookTags } from '../lib/bookTags'
+import { SPICE_LABELS } from '../lib/tagVocabulary'
+import { CHIP_GROUPS, chipId, chipLabel, shortlist, toCandidatePayload, tagSummary } from '../lib/sommelierPicks'
 import BookTagging from '../components/BookTagging'
 
 const panel = {
@@ -21,6 +24,12 @@ const buttonStyle = {
   cursor: 'pointer',
 }
 
+const selectStyle = { width: '100%', padding: '11px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white }
+const labelStyle = { display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }
+
+// Claude Sonnet 5.5 list prices per million tokens, for the cost line only.
+const PRICE_PER_MILLION = { input: 2, output: 10 }
+
 const formatLabel = format => {
   const value = String(format || '').toLowerCase()
   if (['ebook', 'kindle', 'e-book'].includes(value)) return 'Kindle / ebook'
@@ -29,27 +38,43 @@ const formatLabel = format => {
   return value ? value[0].toUpperCase() + value.slice(1) : ''
 }
 
-const preferenceFormat = {
-  physical: 'Physical',
-  kindle: 'Kindle / ebook',
-  audible: 'Audible / audiobook',
+const preferenceFormat = { physical: 'Physical', kindle: 'Kindle / ebook', audible: 'Audible / audiobook' }
+const ownershipText = { surprise: '', 'owned-first': 'prefers books she already owns', 'unowned-first': 'prefers books she does not own yet' }
+const peppers = level => (level === 0 ? 'Closed door' : '🌶️'.repeat(level))
+
+function field(raw, name) {
+  const key = Object.keys(raw || {}).find(k => k.toLowerCase() === name.toLowerCase())
+  return key ? String(raw[key] ?? '') : ''
 }
 
 export default function Sommelier() {
-  const [mood, setMood] = useState('')
-  const [spice, setSpice] = useState('any')
+  const [chips, setChips] = useState([])
+  const [showAllTropes, setShowAllTropes] = useState(false)
+  const [spiceMin, setSpiceMin] = useState(0)
+  const [spiceMax, setSpiceMax] = useState(5)
+  const [likeQuery, setLikeQuery] = useState('')
+  const [likeWorkId, setLikeWorkId] = useState(null)
   const [notes, setNotes] = useState('')
   const [priorityMode, setPriorityMode] = useState('surprise')
   const [preferredFormat, setPreferredFormat] = useState('any')
-  const [includeDiscoveries, setIncludeDiscoveries] = useState(false)
+
   const [loading, setLoading] = useState(true)
+  const [thinking, setThinking] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [works, setWorks] = useState([])
   const [entries, setEntries] = useState([])
   const [ownedCopies, setOwnedCopies] = useState([])
   const [editions, setEditions] = useState([])
-  const [recommendations, setRecommendations] = useState([])
+  const [tagsByWork, setTagsByWork] = useState(new Map())
+  const [lovedWorkIds, setLovedWorkIds] = useState([])
+  const [picks, setPicks] = useState([])
+  const [lastCost, setLastCost] = useState(null)
+
+  async function loadTags() {
+    const { tagsByWork: loaded } = await loadBookTags()
+    setTagsByWork(loaded)
+  }
 
   useEffect(() => {
     let active = true
@@ -62,57 +87,50 @@ export default function Sommelier() {
         if (authError) throw authError
         if (!user) throw new Error('Please sign in to use your reading catalog.')
 
-        const [worksResult, entriesResult, copiesResult, editionsResult, preferencesResult] = await Promise.all([
+        const [worksResult, entriesResult, copiesResult, editionsResult, preferencesResult, ratedResult] = await Promise.all([
           fetchAll(() => supabase.from('works')
             .select('id, title, primary_author, series_name, series_position, description')
-            .order('title', { ascending: true })
-            .order('id', { ascending: true })),
+            .order('title', { ascending: true }).order('id', { ascending: true })),
           fetchAll(() => supabase.from('tbr_entries')
             .select('id, user_id, work_id, status, priority, user_notes, added_via')
-            .eq('user_id', user.id)
-            .order('id', { ascending: true })),
+            .eq('user_id', user.id).order('id', { ascending: true })),
           fetchAll(() => supabase.from('owned_copies')
-            .select('work_id, edition_id')
-            .eq('owner_id', user.id)
-            .order('id', { ascending: true })),
+            .select('work_id, edition_id').eq('owner_id', user.id).order('id', { ascending: true })),
           fetchAll(() => supabase.from('book_editions')
-            .select('id, work_id, format, edition_name, cover_image_url')
-            .order('id', { ascending: true })),
+            .select('id, work_id, format, edition_name, cover_image_url').order('id', { ascending: true })),
           supabase.from('sommelier_preferences')
-            .select('preferred_genres, preferred_tropes, preferred_moods, spice_preference, content_exclusions, other_preferences, discovery_enabled, priority_mode, preferred_format')
-            .eq('user_id', user.id)
-            .maybeSingle(),
+            .select('preferred_moods, other_preferences, priority_mode, preferred_format')
+            .eq('user_id', user.id).maybeSingle(),
+          // Your Goodreads reads, to learn what you rated 5 stars
+          fetchAll(() => supabase.from('goodreads_import_rows')
+            .select('id, raw_row, proposed_work_id')
+            .eq('proposed_status', 'read').not('proposed_work_id', 'is', null)
+            .order('id', { ascending: true })),
         ])
 
-        for (const result of [worksResult, entriesResult, copiesResult, editionsResult]) {
+        for (const result of [worksResult, entriesResult, copiesResult, editionsResult, preferencesResult]) {
           if (result.error) throw result.error
         }
-        if (preferencesResult.error) throw preferencesResult.error
 
         if (!active) return
         setWorks(worksResult.data || [])
         setEntries(entriesResult.data || [])
         setOwnedCopies(copiesResult.data || [])
         setEditions(editionsResult.data || [])
+        setLovedWorkIds([...new Set((ratedResult.data || [])
+          .filter(row => field(row.raw_row, 'My Rating') === '5')
+          .map(row => row.proposed_work_id))])
 
         const saved = preferencesResult.data
         if (saved) {
-          const savedMood = Array.isArray(saved.preferred_moods) ? saved.preferred_moods[0] : ''
-          setMood(savedMood || '')
-          const spiceMap = {
-            closed_door: 'low',
-            mild: 'low',
-            moderate: 'medium',
-            very_spicy: 'high',
-            explicit: 'high',
-            flexible: 'any',
-          }
-          setSpice(spiceMap[saved.spice_preference] || 'any')
+          const savedChips = Array.isArray(saved.preferred_moods) ? saved.preferred_moods.filter(id => String(id).includes(':')) : []
+          setChips(savedChips)
           setNotes(saved.other_preferences || '')
-          setIncludeDiscoveries(Boolean(saved.discovery_enabled))
           setPriorityMode(saved.priority_mode || 'surprise')
           setPreferredFormat(saved.preferred_format || 'any')
         }
+
+        await loadTags()
       } catch (err) {
         if (active) setError(err.message || 'Could not load your reading catalog.')
       } finally {
@@ -125,279 +143,136 @@ export default function Sommelier() {
   }, [])
 
   const catalog = useMemo(() => {
-    const worksById = new Map(works.map(work => [work.id, work]))
     const editionsById = new Map(editions.map(edition => [edition.id, edition]))
     const editionsByWork = new Map()
-    const ownedWorkIds = new Set()
-
     for (const edition of editions) {
       if (!editionsByWork.has(edition.work_id)) editionsByWork.set(edition.work_id, [])
       editionsByWork.get(edition.work_id).push(edition)
     }
-
+    const ownedByWork = new Map()
     for (const copy of ownedCopies) {
       const edition = editionsById.get(copy.edition_id)
       const workId = copy.work_id || edition?.work_id
-      if (workId) ownedWorkIds.add(workId)
+      if (!workId) continue
+      if (!ownedByWork.has(workId)) ownedByWork.set(workId, [])
+      if (edition) ownedByWork.get(workId).push(edition)
     }
+    const entriesByWork = new Map(entries.map(entry => [entry.work_id, entry]))
 
-    return entries.map(entry => {
-      const work = worksById.get(entry.work_id)
-      if (!work) return null
-
-      const ownedEditions = ownedCopies
-        .map(copy => {
-          const edition = editionsById.get(copy.edition_id)
-          const workId = copy.work_id || edition?.work_id
-          return workId === work.id && edition ? edition : null
-        })
-        .filter(Boolean)
-
-      const ownedFormats = [...new Set(ownedEditions.map(edition => formatLabel(edition.format)).filter(Boolean))]
-
+    return works.map(work => {
+      const ownedEditions = ownedByWork.get(work.id) || []
       return {
         ...work,
-        entry,
-        isOwned: ownedWorkIds.has(work.id),
+        entry: entriesByWork.get(work.id) || null,
+        isOwned: ownedByWork.has(work.id),
         editions: editionsByWork.get(work.id) || [],
-        ownedEditions,
-        ownedFormats,
+        ownedFormats: [...new Set(ownedEditions.map(edition => formatLabel(edition.format)).filter(Boolean))],
+        tags: tagsByWork.get(work.id) || null,
       }
-    }).filter(Boolean)
-  }, [works, entries, ownedCopies, editions])
+    })
+  }, [works, entries, ownedCopies, editions, tagsByWork])
+
+  const wantToReadCount = useMemo(() => catalog.filter(item => item.entry?.status === 'want_to_read').length, [catalog])
+
+  const lovedBooks = useMemo(() => {
+    const byId = new Map(catalog.map(item => [item.id, item]))
+    return lovedWorkIds.map(id => byId.get(id)).filter(Boolean)
+  }, [catalog, lovedWorkIds])
+
+  const lovedTropes = useMemo(() => {
+    const counts = new Map()
+    for (const book of lovedBooks) for (const trope of book.tags?.trope || []) counts.set(trope, (counts.get(trope) || 0) + 1)
+    return counts
+  }, [lovedBooks])
+
+  const likeSuggestions = useMemo(() => {
+    const term = likeQuery.trim().toLowerCase()
+    if (term.length < 2 || likeWorkId) return []
+    return catalog
+      .filter(item => item.tags && (item.title.toLowerCase().includes(term) || item.primary_author?.toLowerCase().includes(term)))
+      .slice(0, 8)
+  }, [catalog, likeQuery, likeWorkId])
+
+  const likeBook = likeWorkId ? catalog.find(item => item.id === likeWorkId) : null
+
+  function toggleChip(id) {
+    setChips(current => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]))
+  }
 
   async function savePreferences() {
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError) throw authError
-    if (!user) throw new Error('Please sign in to save Sommelier preferences.')
-
-    const { data: existing, error: readError } = await supabase
-      .from('sommelier_preferences')
-      .select('preferred_genres, preferred_tropes, content_exclusions')
-      .eq('user_id', user.id)
-      .maybeSingle()
-
-    if (readError) throw readError
-
-    const spiceMap = {
-      any: 'flexible',
-      low: 'mild',
-      medium: 'moderate',
-      high: 'very_spicy',
-    }
-
-    const { error: saveError } = await supabase
-      .from('sommelier_preferences')
-      .upsert({
-        user_id: user.id,
-        preferred_genres: existing?.preferred_genres ?? [],
-        preferred_tropes: existing?.preferred_tropes ?? [],
-        preferred_moods: mood ? [mood] : [],
-        spice_preference: spiceMap[spice] || 'flexible',
-        content_exclusions: existing?.content_exclusions ?? [],
-        other_preferences: notes.trim() || null,
-        discovery_enabled: includeDiscoveries,
-        priority_mode: priorityMode,
-        preferred_format: preferredFormat,
-      }, { onConflict: 'user_id' })
-
-    if (saveError) throw saveError
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    await supabase.from('sommelier_preferences').upsert({
+      user_id: user.id,
+      preferred_moods: chips,
+      other_preferences: notes.trim() || null,
+      priority_mode: priorityMode,
+      preferred_format: preferredFormat,
+    }, { onConflict: 'user_id' })
   }
 
   async function findNextRead() {
     setError('')
     setNotice('')
-    setRecommendations([])
+    setPicks([])
 
-    try {
-      await savePreferences()
-    } catch (saveError) {
-      setError(`Couldn't save your preferences: ${saveError.message}`)
-      return
-    }
-    setError('')
-    setNotice('')
-    setRecommendations([])
-
-    const eligible = catalog.filter(item => item.entry.status === 'want_to_read')
-    if (!eligible.length) {
-      setNotice('No books are currently marked Want to read. Add books to your TBR or change a reading status on the TBR page.')
-      return
-    }
-
-    // Only positive reading preferences should earn ranking points.
-    // A negative clause such as "no cheating" must not boost books
-    // merely because that word appears in the description.
-    const noteClauses = notes.toLowerCase()
-      .split(/[,.!?;\r\n]+/)
-      .map(clause => clause.trim())
-      .filter(Boolean)
-    const positiveClauses = noteClauses.filter(
-      clause => !/\b(no|not|without|avoid|avoiding|exclude|excluding|never|don't|dont|do not|doesn't|doesnt)\b/i.test(clause)
-    )
-    const terms = positiveClauses.join(' ')
-      .split(/[^a-z0-9]+/)
-      .filter(term => term.length > 2)
-    const targetFormat = preferenceFormat[preferredFormat]
-
-    // Conservative text-based mood signals. These are clues, not verified book tags.
-    const moodSignals = {
-      "dark-romance": ["dark romance", "mafia", "stalker", "possessive", "obsession", "obsessed", "captor", "captivity", "morally gray", "morally grey"],
-      "fantasy-romantasy": ["fantasy", "fae", "fairy", "kingdom", "magic", "magical", "dragon", "witch", "vampire", "court", "romantasy"],
-      "thriller-mystery": ["thriller", "mystery", "murder", "detective", "investigation", "suspense", "serial killer", "crime", "disappearance"],
-      "romance": ["romance", "romantic", "love story", "rom-com", "romcom", "relationship", "enemies to lovers", "friends to lovers"],
-      "morally-gray": ["morally gray", "morally grey", "antihero", "anti-hero", "obsession", "obsessed", "possessive", "dark romance", "ruthless", "villain"]
-    }
-    const selectedMoodSignals = moodSignals[mood] || []
-
-    const scored = eligible.map(item => {
-      const priorityPoints = Number(item.entry.priority || 0) * 2
-      let score = priorityPoints
-      const searchable = [
-        item.title,
-        item.primary_author,
-        item.description,
-        item.entry.user_notes,
-        item.series_name,
-      ].filter(Boolean).join(' ').toLowerCase()
-
-      const matchedTerms = terms.filter(term => searchable.includes(term))
-      score += matchedTerms.length * 3
-
-      const matchedMoodSignals = selectedMoodSignals.filter(signal => searchable.includes(signal))
-      const moodPoints = Math.min(matchedMoodSignals.length, 3) * 18
-      score += moodPoints
-
-      const ownershipPoints = priorityMode === 'owned-first'
-        ? (item.isOwned ? 100 : 0)
-        : priorityMode === 'unowned-first'
-          ? (item.isOwned ? 0 : 100)
-          : 0
-      score += ownershipPoints
-
-      let formatMatch = false
-      if (targetFormat) {
-        formatMatch = item.ownedFormats.includes(targetFormat)
-        score += formatMatch ? 40 : 0
-      }
-
-      const reasonParts = []
-      if (matchedMoodSignals.length) {
-        reasonParts.push(`Possible mood clues in available book text: ${matchedMoodSignals.slice(0, 3).join(", ")}. These are clues, not verified book tags.`)
-      } else if (mood && selectedMoodSignals.length) {
-        reasonParts.push("No matching mood clues were found in the available text. This is a general TBR suggestion, not a verified mood match.")
-      }
-      if (matchedTerms.length) {
-        reasonParts.push(`Matches your note${matchedTerms.length > 1 ? 's' : ''}: ${matchedTerms.join(', ')}.`)
-      }
-      if (priorityPoints > 0) {
-        reasonParts.push(`TBR priority contributes ${priorityPoints} ranking points.`)
-      }
-      if (priorityMode === 'owned-first' && item.isOwned) {
-        reasonParts.push('Prioritized because you own it.')
-      } else if (priorityMode === 'unowned-first' && !item.isOwned) {
-        reasonParts.push('Prioritized because it is not in your owned collection.')
-      }
-      if (formatMatch) {
-        reasonParts.push(`Matches your preferred owned format: ${targetFormat}.`)
-      }
-
-      if (targetFormat && !formatMatch) {
-        reasonParts.push(item.isOwned
-          ? 'Owned format does not match your selected format.'
-          : `Not currently owned${item.editions.some(edition => formatLabel(edition.format) === targetFormat) ? `; a ${targetFormat} edition is listed in the catalog` : ''}.`)
-      } else if (!targetFormat && !item.isOwned) {
-        reasonParts.push('A new-to-your-library possibility.')
-      } else if (!targetFormat && item.isOwned) {
-        reasonParts.push('Already in your collection.')
-      }
-
-      if (!reasonParts.length) {
-        reasonParts.push('Selected from your Want to Read list.')
-      }
-
-      return {
-        ...item,
-        score,
-        matchedMoodSignals,
-        reason: reasonParts.join(' '),
-      }
+    const { candidates, totalMatching } = shortlist(catalog, {
+      chips, spiceMin, spiceMax, likeWorkId, priorityMode,
+      preferredFormat: preferenceFormat[preferredFormat] || null,
+      lovedTropes,
     })
 
-    scored.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
-
-    // When a mood is selected, only recommend books with matching text clues.
-    // These are evidence-based text matches, not verified genre classifications.
-    const shortlistPool = mood
-      ? scored.filter(item => item.matchedMoodSignals.length > 0)
-      : scored
-
-    if (mood && shortlistPool.length === 0) {
-      setNotice(`No books in your Want to Read list had text clues matching "${mood}". Books with missing or limited descriptions may still fit, but there is not enough evidence to recommend them for this mood yet.`)
+    if (!candidates.length) {
+      setNotice(chips.length || spiceMin > 0 || spiceMax < 5
+        ? 'Nothing on your Want to Read list matches all of that. Try fewer moods or a wider spice range.'
+        : 'No books are marked Want to read yet. Add some on My TBR or import from Goodreads.')
       return
     }
 
-    let shortlist
-    if (priorityMode === 'surprise') {
-      const owned = shortlistPool.filter(item => item.isOwned)
-      const unowned = shortlistPool.filter(item => !item.isOwned)
-      const balanced = []
-      let ownedIndex = 0
-      let unownedIndex = 0
+    setThinking(true)
+    savePreferences().catch(() => {}) // remembering your choices is a bonus; never blocks picks
 
-      // Alternate ownership when both groups are available, starting with
-      // the group with the stronger next score.
-      while (balanced.length < 5 && (ownedIndex < owned.length || unownedIndex < unowned.length)) {
-        const nextOwned = owned[ownedIndex]
-        const nextUnowned = unowned[unownedIndex]
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) throw new Error('Please sign in again.')
 
-        if (nextOwned && nextUnowned) {
-          if (balanced.length === 0 && nextUnowned.score > nextOwned.score) {
-            balanced.push(nextUnowned)
-            unownedIndex++
-          } else if (balanced.length === 0 || balanced[balanced.length - 1].isOwned) {
-            balanced.push(nextUnowned)
-            unownedIndex++
-          } else {
-            balanced.push(nextOwned)
-            ownedIndex++
-          }
-        } else if (nextOwned) {
-          balanced.push(nextOwned)
-          ownedIndex++
-        } else if (nextUnowned) {
-          balanced.push(nextUnowned)
-          unownedIndex++
-        }
+      const request = {
+        chips: chips.map(chipLabel),
+        spice: spiceMin > 0 || spiceMax < 5 ? `${spiceMin} (${SPICE_LABELS[spiceMin]}) to ${spiceMax} (${SPICE_LABELS[spiceMax]}) on a 0-5 scale` : '',
+        likeBook: likeBook ? { title: likeBook.title, author: likeBook.primary_author || '', tags: tagSummary(likeBook.tags) } : null,
+        ownership: ownershipText[priorityMode] || '',
+        format: preferenceFormat[preferredFormat] ? `prefers ${preferenceFormat[preferredFormat]}` : '',
+        notes: notes.trim(),
       }
+      const loved = lovedBooks.filter(book => book.tags).slice(0, 15)
+        .map(book => ({ title: book.title, author: book.primary_author || '', tags: tagSummary(book.tags) }))
 
-      shortlist = balanced
-    } else {
-      shortlist = shortlistPool.slice(0, 5)
+      const response = await fetch('/api/recommend', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ request, candidates: candidates.map(toCandidatePayload), loved }),
+      })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(body.error || `The Sommelier request failed (status ${response.status}).`)
+
+      setPicks(body.picks.map(pick => ({ ...candidates[pick.ref], why: pick.why })))
+      if (body.usage) {
+        setLastCost((body.usage.input_tokens * PRICE_PER_MILLION.input + body.usage.output_tokens * PRICE_PER_MILLION.output) / 1_000_000)
+      }
+      setNotice([
+        body.note,
+        `Chosen from ${totalMatching.toLocaleString()} matching ${totalMatching === 1 ? 'book' : 'books'} on your Want to Read list.`,
+      ].filter(Boolean).join(' '))
+    } catch (err) {
+      setError(err.message || 'The Sommelier is unavailable right now.')
+    } finally {
+      setThinking(false)
     }
-
-    setRecommendations(shortlist)
-
-    const priorityText = {
-      surprise: 'Surprise me: picks can be owned or unowned.',
-      'owned-first': 'Books you own are prioritized, with unowned books as backups.',
-      'unowned-first': 'Unowned books are prioritized, with owned books as backups.',
-    }[priorityMode]
-
-    const formatText = targetFormat
-      ? ` Matching owned ${targetFormat} formats are prioritized.`
-      : ''
-
-    const discoveryText = includeDiscoveries
-      ? ' New-book discovery beyond your TBR is not connected yet, so these picks remain from your existing TBR.'
-      : ''
-
-    setNotice(`${priorityText}${formatText} Mood ranking uses possible clues from available book text, not verified genre tags. Spice is not verified or used to filter recommendations yet.${discoveryText}`)
   }
 
   return (
     <section style={{ padding: '28px', color: T.white, maxWidth: '1000px', margin: '0 auto' }}>
-      <header style={{ marginBottom: '28px' }}>
+      <header style={{ marginBottom: '24px' }}>
         <p style={{ color: T.gold, letterSpacing: '0.14em', textTransform: 'uppercase', fontSize: '12px' }}>
           Curated for your next obsession
         </p>
@@ -405,130 +280,182 @@ export default function Sommelier() {
           Book Sommelier
         </h1>
         <p style={{ color: T.muted, lineHeight: 1.7, maxWidth: '650px' }}>
-          Choose how you want to read. Your TBR and ownership records are used regardless of My TBR filters.
+          Tell me what you're craving and I'll pour you 3–5 picks from your Want to Read list, with why each one fits.
         </p>
         <p style={{ color: T.subtle, fontSize: '13px' }}>
-          {loading ? 'Loading your catalog…' : `${catalog.length} reading-catalog entries available`}
+          {loading ? 'Loading your catalog…' : `${wantToReadCount.toLocaleString()} books on your Want to Read list${lovedBooks.length ? ` · learning from ${lovedBooks.length} five-star reads` : ''}`}
         </p>
       </header>
 
-      <BookTagging />
+      <BookTagging onTagged={loadTags} />
 
-      {error && <div role="alert" style={{ ...panel, borderColor: T.redBorder || T.goldBorder, marginBottom: '16px' }}>{error}</div>}
+      {error && <div role="alert" style={{ ...panel, borderColor: '#b45353', color: '#ffb4b4', marginBottom: '16px' }}>{error}</div>}
 
-      <div style={{ ...panel, display: 'grid', gap: '20px', marginBottom: '24px' }}>
+      <div style={{ ...panel, display: 'grid', gap: '22px', marginBottom: '24px' }}>
         <div>
-          <label htmlFor="sommelier-priority" style={{ display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }}>
-            What should I prioritize?
-          </label>
-          <select id="sommelier-priority" value={priorityMode} onChange={event => setPriorityMode(event.target.value)}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white }}>
-            <option value="surprise">Surprise me — mix owned and unowned</option>
-            <option value="owned-first">Prioritize books I own</option>
-            <option value="unowned-first">Prioritize books I don't own</option>
-          </select>
+          <span style={labelStyle}>What are you in the mood for?</span>
+          <p style={{ color: T.muted, fontSize: '12px', margin: '-4px 0 10px' }}>Pick as many as you like. Leave empty to be surprised.</p>
+          {CHIP_GROUPS.map(group => {
+            const values = group.key === 'trope' && !showAllTropes ? group.values.slice(0, 14) : group.values
+            return (
+              <div key={group.key} style={{ marginBottom: '10px' }}>
+                <div style={{ color: T.subtle, fontSize: '11px', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '6px' }}>{group.title}</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {values.map(value => {
+                    const id = chipId(group.key, value)
+                    const on = chips.includes(id)
+                    return (
+                      <button key={id} type="button" aria-pressed={on} onClick={() => toggleChip(id)} style={{
+                        padding: '6px 11px', borderRadius: '999px', cursor: 'pointer', fontSize: '12px',
+                        border: `1px solid ${on ? T.gold : T.goldBorder}`,
+                        background: on ? T.goldDim : 'transparent',
+                        color: on ? T.goldLight : T.muted,
+                        fontWeight: on ? 700 : 400,
+                      }}>
+                        {value}
+                      </button>
+                    )
+                  })}
+                  {group.key === 'trope' && (
+                    <button type="button" onClick={() => setShowAllTropes(current => !current)} style={{ background: 'none', border: 'none', color: T.tealLight, cursor: 'pointer', fontSize: '12px', textDecoration: 'underline' }}>
+                      {showAllTropes ? 'Fewer tropes' : `All ${group.values.length} tropes`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+          {chips.length > 0 && (
+            <button type="button" onClick={() => setChips([])} style={{ background: 'none', border: 'none', padding: 0, color: T.tealLight, cursor: 'pointer', fontSize: '12px', textDecoration: 'underline' }}>
+              Clear moods ({chips.length})
+            </button>
+          )}
         </div>
 
         <div>
-          <label htmlFor="sommelier-format" style={{ display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }}>
-            Preferred format
-          </label>
-          <select id="sommelier-format" value={preferredFormat} onChange={event => setPreferredFormat(event.target.value)}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white }}>
-            <option value="any">Any format</option>
-            <option value="physical">Physical book I own</option>
-            <option value="kindle">Kindle / ebook I own</option>
-            <option value="audible">Audible / audiobook I own</option>
-          </select>
+          <span style={labelStyle}>Spice</span>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <select aria-label="Minimum spice" value={spiceMin} onChange={event => { const v = Number(event.target.value); setSpiceMin(v); if (v > spiceMax) setSpiceMax(v) }} style={{ ...selectStyle, width: 'auto' }}>
+              {[0, 1, 2, 3, 4, 5].map(level => <option key={level} value={level}>{peppers(level)} {level > 0 ? `· ${SPICE_LABELS[level]}` : ''}</option>)}
+            </select>
+            <span style={{ color: T.muted }}>to</span>
+            <select aria-label="Maximum spice" value={spiceMax} onChange={event => { const v = Number(event.target.value); setSpiceMax(v); if (v < spiceMin) setSpiceMin(v) }} style={{ ...selectStyle, width: 'auto' }}>
+              {[0, 1, 2, 3, 4, 5].map(level => <option key={level} value={level}>{peppers(level)} {level > 0 ? `· ${SPICE_LABELS[level]}` : ''}</option>)}
+            </select>
+          </div>
+        </div>
+
+        <div style={{ position: 'relative' }}>
+          <label htmlFor="sommelier-like" style={labelStyle}>Something like… <span style={{ color: T.muted, fontWeight: 400 }}>(optional)</span></label>
+          {likeBook ? (
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ color: T.white }}>“{likeBook.title}”{likeBook.primary_author ? ` by ${likeBook.primary_author}` : ''}</span>
+              <button type="button" onClick={() => { setLikeWorkId(null); setLikeQuery('') }} style={{ background: 'none', border: 'none', color: T.tealLight, cursor: 'pointer', textDecoration: 'underline', fontSize: '12px' }}>change</button>
+            </div>
+          ) : (
+            <input id="sommelier-like" value={likeQuery} onChange={event => setLikeQuery(event.target.value)}
+              placeholder="Type a book you loved…" autoComplete="off" style={{ ...selectStyle, boxSizing: 'border-box' }} />
+          )}
+          {likeSuggestions.length > 0 && (
+            <div role="listbox" style={{ position: 'absolute', zIndex: 20, left: 0, right: 0, marginTop: '4px', background: T.surface, border: `1px solid ${T.goldBorder}`, borderRadius: '10px', overflow: 'hidden' }}>
+              {likeSuggestions.map(item => (
+                <button key={item.id} type="button" role="option" aria-selected="false" onClick={() => { setLikeWorkId(item.id); setLikeQuery(item.title) }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', background: 'transparent', border: 'none', color: T.white, cursor: 'pointer', fontSize: '13px' }}>
+                  {item.title}<span style={{ color: T.muted }}>{item.primary_author ? ` · ${item.primary_author}` : ''}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+          <div>
+            <label htmlFor="sommelier-priority" style={labelStyle}>Owned or not?</label>
+            <select id="sommelier-priority" value={priorityMode} onChange={event => setPriorityMode(event.target.value)} style={selectStyle}>
+              <option value="surprise">Surprise me — mix owned and unowned</option>
+              <option value="owned-first">Prefer books I own</option>
+              <option value="unowned-first">Prefer books I don't own yet</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sommelier-format" style={labelStyle}>Format</label>
+            <select id="sommelier-format" value={preferredFormat} onChange={event => setPreferredFormat(event.target.value)} style={selectStyle}>
+              <option value="any">Any format</option>
+              <option value="physical">Physical book I own</option>
+              <option value="kindle">Kindle / ebook I own</option>
+              <option value="audible">Audible / audiobook I own</option>
+            </select>
+          </div>
         </div>
 
         <div>
-          <label htmlFor="sommelier-mood" style={{ display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }}>
-            What are you in the mood for?
-          </label>
-          <select id="sommelier-mood" value={mood} onChange={event => setMood(event.target.value)}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white }}>
-            <option value="">Surprise me</option>
-            <option value="dark-romance">Dark romance</option>
-            <option value="fantasy-romantasy">Fantasy / romantasy</option>
-            <option value="thriller-mystery">Thriller / mystery</option>
-            <option value="romance">Romance / rom-com</option>
-            <option value="morally-gray">Morally gray and obsessed</option>
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="sommelier-spice" style={{ display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }}>
-            Spice level
-          </label>
-          <select id="sommelier-spice" value={spice} onChange={event => setSpice(event.target.value)}
-            style={{ width: '100%', padding: '12px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white }}>
-            <option value="any">Any level</option>
-            <option value="low">Low spice</option>
-            <option value="medium">Some spice</option>
-            <option value="high">Very spicy</option>
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="sommelier-notes" style={{ display: 'block', color: T.goldLight, marginBottom: '8px', fontWeight: 600 }}>
-            Anything else you're craving?
-          </label>
+          <label htmlFor="sommelier-notes" style={labelStyle}>Anything else? <span style={{ color: T.muted, fontWeight: 400 }}>(optional)</span></label>
           <textarea id="sommelier-notes" value={notes} onChange={event => setNotes(event.target.value)}
-            placeholder="A possessive love interest, twisty plot, found family, no cheating..."
-            rows={4} style={{ width: '100%', boxSizing: 'border-box', padding: '12px', borderRadius: '10px', border: `1px solid ${T.goldBorder}`, background: T.bg, color: T.white, resize: 'vertical' }} />
+            placeholder="A possessive love interest, short and quick, no cheating…"
+            rows={3} style={{ ...selectStyle, boxSizing: 'border-box', resize: 'vertical' }} />
         </div>
 
-        <label style={{ display: 'flex', gap: '10px', alignItems: 'center', color: T.subtle, cursor: 'pointer' }}>
-          <input type="checkbox" checked={includeDiscoveries} onChange={event => setIncludeDiscoveries(event.target.checked)} style={{ accentColor: T.gold }} />
-          Include new book discoveries beyond my TBR
-        </label>
-
-        <button type="button" disabled={loading} onClick={findNextRead}
-          style={{ ...buttonStyle, opacity: loading ? 0.65 : 1 }}>
-          Find my next read
+        <button type="button" disabled={loading || thinking} onClick={findNextRead}
+          style={{ ...buttonStyle, opacity: loading || thinking ? 0.65 : 1 }}>
+          {thinking ? 'Pouring your picks…' : 'Find my next read'}
         </button>
       </div>
 
       {notice && <p role="status" style={{ color: T.muted, lineHeight: 1.7, marginBottom: '20px' }}>{notice}</p>}
 
-      {recommendations.length > 0 && (
+      {picks.length > 0 && (
         <section>
           <h2 style={{ fontFamily: 'Georgia, serif', color: T.goldLight, fontSize: '25px', marginBottom: '16px' }}>
             Your next-read shortlist
           </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(245px, 1fr))', gap: '16px' }}>
-            {recommendations.map(item => {
-              const edition = item.editions.find(candidate => candidate.cover_image_url) || item.editions[0]
-              const formats = item.ownedFormats
-
-              return (
-                <article key={item.id} style={{ display: 'flex', flexDirection: 'column', background: T.surface, border: `1px solid ${T.goldBorder}`, borderRadius: '14px', overflow: 'hidden' }}>
-                  {edition?.cover_image_url
-                    ? <img src={edition.cover_image_url} alt={`Cover of ${item.title}`} loading="lazy" style={{ width: '100%', height: '190px', objectFit: 'contain', padding: '12px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.12)' }} />
-                    : <div aria-hidden="true" style={{ height: '90px', display: 'grid', placeItems: 'center', fontSize: '32px', background: 'rgba(0,0,0,0.12)' }}>📖</div>}
-                  <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
-                    <h3 style={{ fontFamily: 'Georgia, serif', fontSize: '19px', lineHeight: 1.3, margin: 0 }}>{item.title}</h3>
-                    {item.primary_author && <p style={{ margin: 0, color: T.muted, fontSize: '14px' }}>{item.primary_author}</p>}
-                    {item.series_name && <p style={{ margin: 0, color: T.subtle, fontSize: '12px' }}>{item.series_name}{item.series_position != null ? ` · Book ${item.series_position}` : ''}</p>}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.muted }}>
-                        {item.isOwned ? 'Owned' : 'Not owned yet'}
-                      </span>
-                      <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.goldLight }}>
-                        Want to read
-                      </span>
-                      {formats.map(format => <span key={format} style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.muted }}>{format}</span>)}
-                    </div>
-                    <p style={{ color: T.muted, fontSize: '13px', lineHeight: 1.5, margin: 0 }}>{item.reason}</p>
-                    {item.entry.user_notes && <p style={{ color: T.muted, fontSize: '13px', lineHeight: 1.5, margin: 0 }}>{item.entry.user_notes}</p>}
-                  </div>
-                </article>
-              )
-            })}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '16px' }}>
+            {picks.map(({ item, why }) => <PickCard key={item.id} item={item} why={why} />)}
           </div>
+          {lastCost != null && (
+            <p style={{ color: T.subtle, fontSize: '11px', marginTop: '14px' }}>This recommendation used about ${lastCost.toFixed(3)} of AI.</p>
+          )}
         </section>
       )}
     </section>
+  )
+}
+
+function PickCard({ item, why }) {
+  const edition = item.editions.find(candidate => candidate.cover_image_url) || item.editions[0]
+  const tags = item.tags
+  const chipsShown = tags ? [...tags.genre, ...tags.trope].slice(0, 5) : []
+  const chipStyle = { background: 'rgba(190, 153, 88, 0.12)', color: T.goldLight, borderRadius: '6px', padding: '3px 7px', fontSize: '11px' }
+
+  return (
+    <article style={{ display: 'flex', flexDirection: 'column', background: T.surface, border: `1px solid ${T.goldBorder}`, borderRadius: '14px', overflow: 'hidden' }}>
+      {edition?.cover_image_url
+        ? <img src={edition.cover_image_url} alt={`Cover of ${item.title}`} loading="lazy" style={{ width: '100%', height: '200px', objectFit: 'contain', padding: '12px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.12)' }} />
+        : <div aria-hidden="true" style={{ height: '90px', display: 'grid', placeItems: 'center', fontSize: '32px', background: 'rgba(0,0,0,0.12)' }}>📖</div>}
+      <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '9px', flex: 1 }}>
+        <h3 style={{ fontFamily: 'Georgia, serif', fontSize: '19px', lineHeight: 1.3, margin: 0 }}>{item.title}</h3>
+        {item.primary_author && <p style={{ margin: 0, color: T.muted, fontSize: '14px' }}>{item.primary_author}</p>}
+        {item.series_name && <p style={{ margin: 0, color: T.subtle, fontSize: '12px' }}>{item.series_name}{item.series_position != null ? ` · Book ${item.series_position}` : ''}</p>}
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+          <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '3px 8px', fontSize: '11px', color: T.muted }}>
+            {item.isOwned ? `Owned${item.ownedFormats.length ? ` · ${item.ownedFormats.join(', ')}` : ''}` : 'Not owned yet'}
+          </span>
+          {tags?.spice_level != null && <span style={{ fontSize: '12px', color: T.muted }} title={SPICE_LABELS[tags.spice_level]}>{peppers(tags.spice_level)}</span>}
+        </div>
+
+        <p style={{ color: T.white, fontSize: '14px', lineHeight: 1.6, margin: '4px 0' }}>{why}</p>
+
+        {chipsShown.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+            {chipsShown.map(tag => <span key={tag} style={chipStyle}>{tag}</span>)}
+          </div>
+        )}
+        {tags?.content_warning?.length > 0 && (
+          <div style={{ fontSize: '12px', color: '#f0c27a', lineHeight: 1.5 }}>⚠ Trigger warnings: {tags.content_warning.join(', ')}</div>
+        )}
+        {(!tags || tags.unsure) && (
+          <div style={{ fontSize: '11px', color: T.subtle }}>Lightly tagged: the AI didn't recognise this book, so its tags come from the description only.</div>
+        )}
+      </div>
+    </article>
   )
 }

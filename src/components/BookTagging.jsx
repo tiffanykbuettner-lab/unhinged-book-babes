@@ -84,6 +84,15 @@ export default function BookTagging({ onTagged }) {
   const percent = counts?.total ? Math.round((counts.tagged / counts.total) * 100) : 0
   const cost = (usage.input * PRICE_PER_MILLION.input + usage.output * PRICE_PER_MILLION.output) / 1_000_000
 
+  // Once everything is tagged, shrink to one quiet line.
+  if (counts && remaining === 0 && !running && !error) {
+    return (
+      <p style={{ color: T.subtle, fontSize: '12px', margin: '0 0 18px' }}>
+        ✓ All {counts.total.toLocaleString()} books are tagged{counts.unsure ? ` (${counts.unsure.toLocaleString()} lightly, from their descriptions)` : ''}. New books show up here to tag when you add them.
+      </p>
+    )
+  }
+
   return (
     <div style={panel}>
       <h2 style={{ fontFamily: 'Georgia, serif', color: T.goldLight, fontSize: '21px', margin: '0 0 6px' }}>
