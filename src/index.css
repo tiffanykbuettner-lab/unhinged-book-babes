@@ -240,6 +240,20 @@ p {
   display: none;
 }
 
+/* Phone-only menu pieces (hidden on a computer) */
+.app-nav-text-short,
+.app-nav-more,
+.app-more-sheet,
+.app-more-backdrop {
+  display: none;
+}
+
+.app-nav-more {
+  font-family: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
 @media (max-width: 760px) {
   .app-sidebar {
     inset: auto 0 0;
@@ -282,6 +296,58 @@ p {
     flex: 0 0 auto;
     font-size: 19px;
     line-height: 1.2;
+  }
+
+  /* Bottom bar: 4 pages + More. The rest open in the More sheet. */
+  .app-nav-secondary,
+  .app-nav-text-full {
+    display: none;
+  }
+
+  .app-nav-text-short {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app-nav-more {
+    display: flex;
+  }
+
+  .app-more-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(10, 5, 9, 0.55);
+  }
+
+  .app-more-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    z-index: 61;
+    padding: 10px;
+    background: #2b1724;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+  }
+
+  .app-more-sheet .app-more-link {
+    flex: none;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 48px;
+    padding: 10px 14px;
+    font-size: 15px;
   }
 
   .app-main {
