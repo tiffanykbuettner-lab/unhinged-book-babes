@@ -36,7 +36,7 @@ export default function ForgotPassword() {
           <p style={authStyles.text}>
             If <strong>{email.trim()}</strong> has an account, a reset link is on its way. Open the email and click the link to choose a new password.
           </p>
-          <p style={{ ...authStyles.text, fontSize: '13px', color: '#6b7280' }}>
+          <p style={{ ...authStyles.text, fontSize: '13px', ...authStyles.muted }}>
             It can take a minute or two. Check your spam folder if you don't see it.
           </p>
         </>

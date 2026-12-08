@@ -1,21 +1,25 @@
-// Page frame for the sign-in style pages, matching the existing login page.
+// Page frame for the sign-in style pages (sign in, sign up, forgot / reset
+// password), using The Book Cellar logo and colors from the main app.
 
 export function AuthShell({ title, children }) {
   return (
     <div style={{
       minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #faf5fc 0%, #f3e8ff 100%)', padding: '24px', fontFamily: 'Georgia, serif',
+      background: 'radial-gradient(circle at 50% 0%, #3a1d30 0%, #1b1018 65%)', padding: '24px',
+      fontFamily: 'var(--sans)', color: 'var(--cream)',
     }}>
-      <div style={{ marginBottom: '32px', textAlign: 'center' }}>
-        <div style={{ fontSize: '48px', marginBottom: '8px' }}>📚</div>
-        <h1 style={{ fontSize: '28px', color: '#4a2c6b', margin: 0, fontWeight: 'bold' }}>Unhinged Book Babes</h1>
-        <p style={{ color: '#8b5e83', marginTop: '8px', fontSize: '15px' }}>Your private library, shared with your people.</p>
+      <div style={{ marginBottom: '28px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+        <span className="app-brand-mark" aria-hidden="true" style={{ width: '56px', height: '56px', fontSize: '30px', marginBottom: '14px' }}>B</span>
+        <h1 style={{ fontFamily: 'var(--heading)', fontSize: '30px', color: 'var(--cream)', margin: 0, fontWeight: 600 }}>The Book Cellar</h1>
+        <p style={{ color: 'var(--gold)', marginTop: '8px', fontSize: '11px', letterSpacing: '0.15em', textTransform: 'uppercase' }}>
+          A private literary hideaway
+        </p>
       </div>
       <div style={{
-        background: '#fff', borderRadius: '16px', padding: '32px', width: '100%', maxWidth: '400px',
-        boxShadow: '0 4px 24px rgba(74,44,107,0.08)',
+        background: '#281722', border: '1px solid rgba(214,183,121,0.22)', borderRadius: '16px', padding: '32px',
+        width: '100%', maxWidth: '400px', boxSizing: 'border-box', boxShadow: '0 14px 36px rgba(0,0,0,0.3)',
       }}>
-        <h2 style={{ color: '#4a2c6b', marginTop: 0, marginBottom: '20px', fontSize: '20px' }}>{title}</h2>
+        <h2 style={{ fontFamily: 'var(--heading)', color: 'var(--cream)', marginTop: 0, marginBottom: '20px', fontSize: '22px', fontWeight: 600 }}>{title}</h2>
         {children}
       </div>
     </div>
