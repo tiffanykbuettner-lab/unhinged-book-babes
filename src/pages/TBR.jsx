@@ -243,7 +243,7 @@ export default function TBR() {
 
   return (
     <section style={{ padding: '32px', color: T.white, maxWidth: '1200px', margin: '0 auto' }}>
-      <TBRDiscoveries />
+      <TBRDiscoveries onAdded={loadData} />
      <header style={{ marginBottom: '28px' }}>
         <p style={{ color: T.gold, letterSpacing: '0.14em', textTransform: 'uppercase', fontSize: '12px' }}>
           Your next favorite read
