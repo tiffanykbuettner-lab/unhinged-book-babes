@@ -69,7 +69,7 @@ export default function Login() {
             />
           </div>
 
-          <div style={{ marginBottom: '24px' }}>
+          <div style={{ marginBottom: '8px' }}>
             <label style={{ display: 'block', color: '#4a2c6b', fontWeight: 'bold', marginBottom: '6px', fontSize: '14px' }}>
               Password
             </label>
@@ -82,6 +82,10 @@ export default function Login() {
                 boxSizing: 'border-box', outline: 'none'
               }}
             />
+          </div>
+
+          <div style={{ textAlign: 'right', marginBottom: '20px' }}>
+            <Link to="/forgot-password" style={{ color: '#8b5e83', fontSize: '13px' }}>Forgot password?</Link>
           </div>
 
           <button type="submit" disabled={loading} style={{

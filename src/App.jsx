@@ -14,6 +14,8 @@ import TBR from './pages/TBR'
 import Sommelier from './pages/Sommelier'
 import GoodreadsImport from './pages/GoodreadsImport'
 import GoodreadsReview from './pages/GoodreadsReview'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 
 function ImportWrapper() {
   const navigate = useNavigate()
@@ -40,6 +42,9 @@ function App() {
       <Routes>
         <Route path="/login" element={!session ? <Login /> : <Navigate to="/" />} />
         <Route path="/signup" element={!session ? <Signup /> : <Navigate to="/" />} />
+        <Route path="/forgot-password" element={!session ? <ForgotPassword /> : <Navigate to="/" />} />
+        {/* The reset email's link signs you in, so this page must open whether or not you're signed in */}
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/import" element={session ? <ImportWrapper /> : <Navigate to="/login" />} />
         <Route element={session ? <Layout /> : <Navigate to="/login" />}>
           <Route path="/" element={<Library />} />
