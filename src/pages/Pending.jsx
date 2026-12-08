@@ -2,12 +2,16 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import Autocomplete from '../components/Autocomplete'
+import CoverUpload from '../components/CoverUpload'
+import AddBookModal from '../components/AddBookModal'
 
 export default function Pending() {
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
   const [editingItem, setEditingItem] = useState(null)
+  const [receivingItem, setReceivingItem] = useState(null)
+  const [notice, setNotice] = useState('')
   const [user, setUser] = useState(null)
 
   useEffect(() => {
@@ -25,13 +29,12 @@ export default function Pending() {
     setLoading(false)
   }
 
-  async function markReceived(item) {
-    await supabase.from('books').insert({
-      owner_id: item.owner_id, title: item.title, author: item.author,
-      edition_name: item.edition_name, cover_image_url: item.cover_image_url,
-      notes: item.notes, format: 'hardcover'
-    })
+  // "Mark as Received" opens the full Add to Library form, filled in from the order.
+  // Once it's saved to the Library, the order leaves On the Way.
+  async function finishReceiving(item, saved) {
     await supabase.from('pending_purchases').delete().eq('id', item.id)
+    setReceivingItem(null)
+    setNotice(`📚 ${saved?.title || item.title} is in your Library!`)
     fetchItems(item.owner_id)
   }
 
@@ -57,6 +60,11 @@ export default function Pending() {
       </div>
 
       <div style={{ padding: '16px' }}>
+        {notice && (
+          <div role="status" style={{ padding: '12px 14px', marginBottom: '12px', border: `1px solid ${T.goldBorder}`, borderRadius: '10px', color: T.goldLight, fontSize: '14px' }}>
+            {notice}
+          </div>
+        )}
         {loading ? (
           <p style={{ color: T.muted, textAlign: 'center', marginTop: '40px' }}>Loading...</p>
         ) : items.length === 0 ? (
@@ -97,7 +105,7 @@ export default function Pending() {
                     {item.source && <p style={{ margin: '6px 0 0', color: T.muted, fontSize: '12px' }}>🛍️ {item.source}</p>}
                     {item.expected_arrival && <p style={{ margin: '2px 0 0', color: T.muted, fontSize: '12px' }}>📅 Expected: {new Date(item.expected_arrival).toLocaleDateString()}</p>}
                     {item.notes && <p style={{ margin: '4px 0 0', color: T.goldLight, fontSize: '12px', fontStyle: 'italic' }}>✨ {item.notes}</p>}
-                    <button onClick={() => markReceived(item)} style={{ marginTop: '10px', background: 'linear-gradient(135deg, #8a4968, #63304c)', color: T.white, border: 'none', borderRadius: '8px', padding: '7px 14px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', boxShadow: '0 2px 8px rgba(92,43,68,0.28)' }}>
+                    <button onClick={() => setReceivingItem(item)} style={{ marginTop: '10px', background: 'linear-gradient(135deg, #8a4968, #63304c)', color: T.white, border: 'none', borderRadius: '8px', padding: '7px 14px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', boxShadow: '0 2px 8px rgba(92,43,68,0.28)' }}>
                       ✓ Mark as Received
                     </button>
                   </div>
@@ -113,6 +121,22 @@ export default function Pending() {
           onClose={() => setShowAdd(false)}
           onSave={() => { setShowAdd(false); fetchItems(user.id) }}
           userId={user.id}
+        />
+      )}
+      {receivingItem && (
+        <AddBookModal
+          userId={user.id}
+          heading="📦 It arrived! Add to your Library"
+          saveLabel="✨ Add to My Library"
+          initial={{
+            title: receivingItem.title || '',
+            author: receivingItem.author || '',
+            edition_name: receivingItem.edition_name || '',
+            cover_image_url: receivingItem.cover_image_url || '',
+            notes: receivingItem.notes || '',
+          }}
+          onClose={() => setReceivingItem(null)}
+          onSave={saved => finishReceiving(receivingItem, saved)}
         />
       )}
       {editingItem && (
@@ -227,6 +251,13 @@ function PendingModal({ item, onClose, onSave, userId }) {
               </label>
               <input type="date" value={form.expected_arrival} onChange={e => update('expected_arrival', e.target.value)} style={inputStyle} />
             </div>
+          </div>
+          <div>
+            <label style={optionalLabelStyle}>
+              Photo
+              <span style={{ color: T.muted, fontSize: '11px', fontWeight: 'normal' }}>(optional — you can add it when it arrives)</span>
+            </label>
+            <CoverUpload currentUrl={form.cover_image_url} onUploaded={url => update('cover_image_url', url)} />
           </div>
           <div><label style={labelStyle}>Notes</label><textarea value={form.notes} onChange={e => update('notes', e.target.value)} placeholder="e.g. Comes with exclusive art print!" rows={3} style={{ ...inputStyle, resize: 'vertical' }} /></div>
           <button onClick={handleSave} disabled={loading} style={{ width: '100%', padding: '14px', borderRadius: '10px', background: 'linear-gradient(135deg, #8a4968, #63304c)', color: T.white, border: 'none', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', boxShadow: '0 4px 15px rgba(92,43,68,0.28)' }}>
