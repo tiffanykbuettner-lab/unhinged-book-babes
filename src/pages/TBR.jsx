@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import { fetchAll } from '../lib/fetchAll'
-import { loadBookTags } from '../lib/bookTags'
+import { loadBookTags, emptyTags } from '../lib/bookTags'
 import { SPICE_LABELS } from '../lib/tagVocabulary'
 import TBRDiscoveries from '../components/TBRDiscoveries'
+import TagEditor from '../components/TagEditor'
 
 const statuses = [
   { value: 'all', label: 'All books' },
@@ -51,6 +52,7 @@ export default function TBR() {
   const [busyWorkId, setBusyWorkId] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [editingWork, setEditingWork] = useState(null)
 
   async function loadData() {
     setLoading(true)
@@ -370,6 +372,13 @@ export default function TBR() {
                     )}
 
                     <BookTagSummary tags={tagsByWork.get(work.id)} />
+                    <button
+                      type="button"
+                      onClick={() => setEditingWork(work)}
+                      style={{ alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, color: T.gold, fontSize: '12px', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+                    >
+                      ✎ {tagsByWork.get(work.id) ? 'Edit tags' : 'Add tags'}
+                    </button>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '2px' }}>
                       <span style={{ border: `1px solid ${T.goldBorder}`, borderRadius: '999px', padding: '4px 8px', fontSize: '11px', color: T.muted }}>
@@ -425,6 +434,25 @@ export default function TBR() {
         </>
             )}
 
+      {editingWork && (
+        <TagEditor
+          work={editingWork}
+          tags={tagsByWork.get(editingWork.id)}
+          onClose={() => setEditingWork(null)}
+          onSaved={async saved => {
+            if (saved) {
+              // Show your version right away
+              setTagsByWork(current => new Map(current).set(editingWork.id, { ...emptyTags(), ...saved, edited: true }))
+            } else {
+              // Went back to the AI's tags: reload them
+              const { tagsByWork: reloaded } = await loadBookTags()
+              setTagsByWork(reloaded)
+            }
+            setNotice(saved ? `Saved your tags for ${editingWork.title}.` : `${editingWork.title} is back to the AI's tags.`)
+            setEditingWork(null)
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -441,8 +469,9 @@ function BookTagSummary({ tags }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
       {tags.spice_level != null && (
         <div style={{ fontSize: '12px', color: T.muted }} title={SPICE_LABELS[tags.spice_level]}>
-          {tags.spice_level === 0 ? 'Closed door' : '🌶️'.repeat(tags.spice_level)}
-          <span style={{ marginLeft: '6px' }}>{SPICE_LABELS[tags.spice_level]}</span>
+          {tags.spice_level > 0 && <span style={{ marginRight: '6px' }}>{'🌶️'.repeat(tags.spice_level)}</span>}
+          <span>{SPICE_LABELS[tags.spice_level]}</span>
+          {tags.edited && <span style={{ marginLeft: '8px', color: T.gold }}>· ✓ your tags</span>}
         </div>
       )}
       {shown.length > 0 && (
