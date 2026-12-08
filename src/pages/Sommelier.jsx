@@ -118,7 +118,8 @@ export default function Sommelier() {
         setOwnedCopies(copiesResult.data || [])
         setEditions(editionsResult.data || [])
         setLovedWorkIds([...new Set((ratedResult.data || [])
-          .filter(row => field(row.raw_row, 'My Rating') === '5')
+          // Goodreads exports ratings like "5.0" or "4.5"; 4.5 and up counts as loved
+          .filter(row => Number(field(row.raw_row, 'My Rating')) >= 4.5)
           .map(row => row.proposed_work_id))])
 
         const saved = preferencesResult.data
@@ -244,8 +245,17 @@ export default function Sommelier() {
         format: preferenceFormat[preferredFormat] ? `prefers ${preferenceFormat[preferredFormat]}` : '',
         notes: notes.trim(),
       }
-      const loved = lovedBooks.filter(book => book.tags).slice(0, 15)
-        .map(book => ({ title: book.title, author: book.primary_author || '', tags: tagSummary(book.tags) }))
+      // Send the 15 loved books most like this request (shared moods/tropes first, then a random mix)
+      const chipValues = chips.map(chipLabel)
+      const loved = lovedBooks
+        .filter(book => book.tags && !book.tags.unsure)
+        .map(book => {
+          const bookTags = [...book.tags.genre, ...book.tags.trope, ...book.tags.mood, ...book.tags.season]
+          return { book, score: bookTags.filter(tag => chipValues.includes(tag)).length + Math.random() * 0.5 }
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 15)
+        .map(({ book }) => ({ title: book.title, author: book.primary_author || '', tags: tagSummary(book.tags) }))
 
       const response = await fetch('/api/recommend', {
         method: 'POST',
@@ -283,7 +293,7 @@ export default function Sommelier() {
           Tell me what you're craving and I'll pour you 3–5 picks from your Want to Read list, with why each one fits.
         </p>
         <p style={{ color: T.subtle, fontSize: '13px' }}>
-          {loading ? 'Loading your catalog…' : `${wantToReadCount.toLocaleString()} books on your Want to Read list${lovedBooks.length ? ` · learning from ${lovedBooks.length} five-star reads` : ''}`}
+          {loading ? 'Loading your catalog…' : `${wantToReadCount.toLocaleString()} books on your Want to Read list${lovedBooks.length ? ` · learning from ${lovedBooks.length} of your 5-star reads` : ''}`}
         </p>
       </header>
 
