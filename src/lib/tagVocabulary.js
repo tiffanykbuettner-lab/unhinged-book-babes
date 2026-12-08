@@ -37,3 +37,7 @@ export const SPICE_LABELS = {
 // Fixed tag sources (created by the 2a database update)
 export const AI_TAG_SOURCE_ID = '5e1ec7ed-0000-4000-8000-00000000a1a1'
 export const MY_TAG_SOURCE_ID = '5e1ec7ed-0000-4000-8000-00000000b2b2'
+
+// Saved in place of an empty list when you clear a tag type, so the AI's
+// version doesn't come back. Never shown in the app.
+export const NO_TAGS_MARKER = '(none)'
