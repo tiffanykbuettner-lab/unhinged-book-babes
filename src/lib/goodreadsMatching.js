@@ -14,11 +14,13 @@ export function normalizeText(value) {
   return (value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 }
 
-// Goodreads adds the series to the title: "Haunting Adeline (Cat and Mouse Duet, #1)".
-// Your Library stores just "Haunting Adeline", so the suffix is removed before matching.
+// Titles often end with extra text in parentheses: Goodreads adds the series
+// ("Haunting Adeline (Cat and Mouse Duet, #1)", "Dirty Cowboys (Masked Men)") and
+// Library titles can include the edition ("Fourth Wing (Standard Edition)").
+// Any "(...)" at the end is ignored when matching.
 // The database uses the same rule (bookcellar_clean_title).
 export function cleanGoodreadsTitle(value) {
-  return (value ?? '').replace(/\s*\([^()]*#\s*[0-9][^()]*\)\s*$/, '').trim()
+  return (value ?? '').replace(/\s*\([^()]*\)\s*$/, '').trim()
 }
 
 export function findCatalogMatch(raw, catalog) {
