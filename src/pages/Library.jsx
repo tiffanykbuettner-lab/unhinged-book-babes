@@ -7,28 +7,49 @@ import EditionFilter from '../components/EditionFilter'
 import AddBookModal from '../components/AddBookModal'
 import { fetchAll } from '../lib/fetchAll'
 import FindCovers from '../components/FindCovers'
-import { buildEditionOptions, matchesEdition } from '../lib/editionFacets'
+import { buildEditionOptions } from '../lib/editionFacets'
+import { groupBooks, filterGroups, sortGroups, isSpecialEdition, FORMAT_LABELS } from '../lib/libraryGroups'
+
+const GROUP_PREF_KEY = 'bookcellar.library.groupByBook'
+
+function readGroupPref() {
+  try { return localStorage.getItem(GROUP_PREF_KEY) !== 'false' } catch { return true }
+}
 
 export default function Library() {
   const [books, setBooks] = useState([])
-  const [filtered, setFiltered] = useState([])
   const [loading, setLoading] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
   const [showBulkScanner, setShowBulkScanner] = useState(false)
   const [selectedBook, setSelectedBook] = useState(null)
+  const [selectedGroupKey, setSelectedGroupKey] = useState(null)
+  const [addFormatFor, setAddFormatFor] = useState(null)
   const [user, setUser] = useState(null)
   const [search, setSearch] = useState('')
   const [formatFilter, setFormatFilter] = useState('all')
   const [editionFilter, setEditionFilter] = useState('all')
   const [sortBy, setSortBy] = useState('recent')
+  const [groupByBook, setGroupByBook] = useState(readGroupPref)
 
   const editionOptions = useMemo(() => buildEditionOptions(books), [books])
   const filtersActive = search.trim() !== '' || formatFilter !== 'all' || editionFilter !== 'all'
+
+  const groups = useMemo(() => groupBooks(books, groupByBook), [books, groupByBook])
+  const shown = useMemo(
+    () => sortGroups(filterGroups(groups, { search, formatFilter, editionFilter }), sortBy),
+    [groups, search, formatFilter, editionFilter, sortBy]
+  )
+  const selectedGroup = selectedGroupKey ? groups.find(group => group.key === selectedGroupKey) : null
 
   function clearFilters() {
     setSearch('')
     setFormatFilter('all')
     setEditionFilter('all')
+  }
+
+  function chooseGrouping(value) {
+    setGroupByBook(value)
+    try { localStorage.setItem(GROUP_PREF_KEY, String(value)) } catch { /* private browsing: just don't remember */ }
   }
 
   useEffect(() => {
@@ -38,35 +59,6 @@ export default function Library() {
     })
   }, [])
 
-  useEffect(() => {
-    let result = books
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      result = result.filter(b =>
-        b.title?.toLowerCase().includes(q) ||
-        b.author?.toLowerCase().includes(q) ||
-        b.series?.toLowerCase().includes(q) ||
-        b.edition_name?.toLowerCase().includes(q)
-      )
-    }
-    if (formatFilter !== 'all') {
-      if (formatFilter === 'physical') {
-        result = result.filter(b => b.format === 'hardcover' || b.format === 'paperback')
-      } else {
-        result = result.filter(b => b.format === formatFilter)
-      }
-    }
-    if (editionFilter !== 'all') {
-      result = result.filter(b => matchesEdition(b, editionFilter))
-    }
-    if (sortBy === 'title') {
-      result = [...result].sort((a, b) => (a.title || '').localeCompare(b.title || ''))
-    } else if (sortBy === 'author') {
-      result = [...result].sort((a, b) => (a.author || '').localeCompare(b.author || '') || (a.title || '').localeCompare(b.title || ''))
-    }
-    setFiltered(result)
-  }, [search, books, formatFilter, editionFilter, sortBy])
-
   async function fetchBooks(userId) {
     // Loads every book, even past Supabase's 1,000-rows-per-request limit
     const { data } = await fetchAll(() => supabase
@@ -74,9 +66,33 @@ export default function Library() {
       .order('created_at', { ascending: false })
       .order('id', { ascending: true }))
     setBooks(data || [])
-    setFiltered(data || [])
     setLoading(false)
   }
+
+  // ★ Make this the cover: one main copy per book. Tapping it again on the main copy un-picks it.
+  async function setMainCopy(group, copy) {
+    const makeMain = !copy.is_main_copy
+    if (makeMain && group.workId) {
+      const others = group.copies.filter(other => other.id !== copy.id && other.is_main_copy).map(other => other.id)
+      if (others.length) {
+        const { error } = await supabase.from('books').update({ is_main_copy: false }).in('id', others)
+        if (error) { alert(`Couldn't change the cover: ${error.message}`); return }
+      }
+    }
+    const { error } = await supabase.from('books').update({ is_main_copy: makeMain }).eq('id', copy.id)
+    if (error) { alert(`Couldn't change the cover: ${error.message}`); return }
+    fetchBooks(user.id)
+  }
+
+  const copyCount = books.length
+  const headerCount = groupByBook
+    ? `${shown.length.toLocaleString()} of ${groups.length.toLocaleString()} ${groups.length === 1 ? 'book' : 'books'} · ${copyCount.toLocaleString()} ${copyCount === 1 ? 'copy' : 'copies'}`
+    : `${shown.length.toLocaleString()} of ${copyCount.toLocaleString()} ${copyCount === 1 ? 'copy' : 'copies'}`
+
+  const toggleButton = active => ({
+    padding: '6px 12px', border: 'none', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '12px', fontWeight: 'bold',
+    background: active ? T.teal : 'transparent', color: active ? T.white : T.muted,
+  })
 
   return (
     <div style={{ fontFamily: 'Georgia, serif', background: T.bg, minHeight: '100vh' }}>
@@ -84,9 +100,7 @@ export default function Library() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
           <div>
             <h1 style={{ color: T.white, margin: 0, fontSize: '24px', fontWeight: 'bold' }}>📖 My Library</h1>
-            <p style={{ color: T.tealLight, margin: '4px 0 0', fontSize: '13px' }}>
-              {filtered.length} of {books.length} {books.length === 1 ? 'book' : 'books'}
-            </p>
+            <p style={{ color: T.tealLight, margin: '4px 0 0', fontSize: '13px' }}>{headerCount}</p>
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button onClick={() => setShowBulkScanner(true)} style={{ background: T.goldDim, color: T.goldLight, border: `1px solid ${T.goldBorder}`, borderRadius: '20px', padding: '10px 14px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif' }}>
@@ -101,7 +115,7 @@ export default function Library() {
         <div style={{ position: 'relative', marginBottom: '12px' }}>
           <span style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', fontSize: '16px' }}>🔍</span>
           <input value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search by title, author, series..."
+            placeholder="Search by title, author, series, edition..."
             style={{ width: '100%', padding: '12px 16px 12px 40px', borderRadius: '12px', border: `1px solid ${T.tealBorder}`, background: 'rgba(255,255,255,0.05)', color: T.white, fontSize: '14px', boxSizing: 'border-box', outline: 'none', fontFamily: 'Georgia, serif' }} />
         </div>
 
@@ -142,6 +156,10 @@ export default function Library() {
               <option value="author">Author A–Z</option>
             </select>
           </label>
+          <div role="group" aria-label="How to show your books" style={{ display: 'inline-flex', borderRadius: '20px', border: `1px solid ${T.tealBorder}`, overflow: 'hidden' }}>
+            <button onClick={() => chooseGrouping(true)} aria-pressed={groupByBook} style={toggleButton(groupByBook)}>Group by book</button>
+            <button onClick={() => chooseGrouping(false)} aria-pressed={!groupByBook} style={toggleButton(!groupByBook)}>Every copy</button>
+          </div>
           {filtersActive && (
             <button onClick={clearFilters} style={{ background: 'none', border: 'none', padding: 0, color: T.tealLight, textDecoration: 'underline', cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>
               Clear filters
@@ -154,40 +172,42 @@ export default function Library() {
         {!loading && user && <FindCovers onFound={() => fetchBooks(user.id)} />}
         {loading ? (
           <p style={{ color: T.muted, textAlign: 'center', marginTop: '40px' }}>Loading your library...</p>
-        ) : filtered.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div style={{ textAlign: 'center', marginTop: '60px' }}>
             <div style={{ fontSize: '48px', marginBottom: '16px' }}>📖</div>
-            <h3 style={{ color: T.white, marginBottom: '8px' }}>{search ? 'No books found' : 'Your library is empty'}</h3>
-            <p style={{ color: T.muted, fontSize: '14px' }}>{search ? 'Try a different search term' : 'Add your first book to get started!'}</p>
+            <h3 style={{ color: T.white, marginBottom: '8px' }}>{filtersActive ? 'No books found' : 'Your library is empty'}</h3>
+            <p style={{ color: T.muted, fontSize: '14px' }}>{filtersActive ? 'Try a different search or filter' : 'Add your first book to get started!'}</p>
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '16px' }}>
-            {filtered.map(book => (
-              <div key={book.id} onClick={() => setSelectedBook(book)}
-                style={{ background: T.card, borderRadius: '14px', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 4px 20px rgba(0,0,0,0.4)', border: `1px solid ${T.tealBorder}`, transition: 'transform 0.15s, box-shadow 0.15s' }}
-                onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.03)'; e.currentTarget.style.boxShadow = T.goldGlow }}
-                onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; e.currentTarget.style.boxShadow = '0 4px 20px rgba(0,0,0,0.4)' }}>
-                <div style={{ height: '200px', background: T.surface, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                  {book.cover_image_url || book.works?.cover_image_url
-                    ? <img src={book.cover_image_url || book.works?.cover_image_url} alt={book.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    : <span style={{ fontSize: '40px' }}>📚</span>}
-                </div>
-                <div style={{ padding: '12px' }}>
-                  <p style={{ margin: 0, fontWeight: 'bold', fontSize: '13px', color: T.white, lineHeight: '1.3' }}>{book.title}</p>
-                  <p style={{ margin: '4px 0 0', fontSize: '12px', color: T.tealLight }}>{book.author}</p>
-                  {book.edition_name && (
-                    <span style={{ display: 'inline-block', marginTop: '6px', background: T.goldDim, color: T.goldLight, borderRadius: '6px', padding: '2px 8px', fontSize: '10px', border: `1px solid ${T.goldBorder}` }}>
-                      {book.edition_name}
-                    </span>
-                  )}
-                </div>
-              </div>
+            {shown.map(group => (
+              <BookCard key={group.key} group={group} grouped={groupByBook}
+                onOpen={() => (groupByBook ? setSelectedGroupKey(group.key) : setSelectedBook(group.copies[0]))} />
             ))}
           </div>
         )}
       </div>
 
       {showAdd && <AddBookModal onClose={() => setShowAdd(false)} onSave={() => { setShowAdd(false); fetchBooks(user.id) }} userId={user.id} />}
+      {selectedGroup && !selectedBook && !addFormatFor && (
+        <CopiesSheet
+          group={selectedGroup}
+          onClose={() => setSelectedGroupKey(null)}
+          onEditCopy={copy => setSelectedBook(copy)}
+          onMakeCover={copy => setMainCopy(selectedGroup, copy)}
+          onAddFormat={() => setAddFormatFor(selectedGroup)}
+        />
+      )}
+      {addFormatFor && (
+        <AddBookModal
+          heading="Add another format"
+          saveLabel="✨ Add this copy"
+          initial={{ title: addFormatFor.title, author: addFormatFor.author, series: addFormatFor.series, volume_number: addFormatFor.volume, format: 'paperback', ...(addFormatFor.workId ? { work_id: addFormatFor.workId } : {}) }}
+          onClose={() => setAddFormatFor(null)}
+          onSave={() => { setAddFormatFor(null); fetchBooks(user.id) }}
+          userId={user.id}
+        />
+      )}
       {selectedBook && <BookDetailModal book={selectedBook} onClose={() => setSelectedBook(null)} onSave={() => { setSelectedBook(null); fetchBooks(user.id) }} />}
       {showBulkScanner && (
         <BarcodeScanner
@@ -213,6 +233,108 @@ export default function Library() {
     </div>
   )
 }
+
+const badgeStyle = { display: 'inline-block', background: T.goldDim, color: T.goldLight, borderRadius: '6px', padding: '2px 8px', fontSize: '10px', border: `1px solid ${T.goldBorder}` }
+
+function BookCard({ group, grouped, onOpen }) {
+  const single = group.copies.length === 1
+  const copy = group.copies[0]
+  const editions = grouped ? group.editions : (copy.edition_name ? [copy.edition_name] : [])
+  return (
+    <div onClick={onOpen} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
+      style={{ background: T.card, borderRadius: '14px', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 4px 20px rgba(0,0,0,0.4)', border: `1px solid ${T.tealBorder}`, transition: 'transform 0.15s, box-shadow 0.15s', position: 'relative' }}
+      onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.03)'; e.currentTarget.style.boxShadow = T.goldGlow }}
+      onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; e.currentTarget.style.boxShadow = '0 4px 20px rgba(0,0,0,0.4)' }}>
+      <div style={{ height: '200px', background: T.surface, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        {group.cover
+          ? <img src={group.cover} alt={group.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          : <span style={{ fontSize: '40px' }}>📚</span>}
+      </div>
+      {grouped && !single && (
+        <span style={{ position: 'absolute', top: '8px', right: '8px', background: 'rgba(0,0,0,0.7)', color: T.goldLight, borderRadius: '10px', padding: '2px 8px', fontSize: '11px', fontWeight: 'bold' }}>
+          {group.copies.length} copies
+        </span>
+      )}
+      <div style={{ padding: '12px' }}>
+        <p style={{ margin: 0, fontWeight: 'bold', fontSize: '13px', color: T.white, lineHeight: '1.3' }}>{group.title}</p>
+        <p style={{ margin: '4px 0 0', fontSize: '12px', color: T.tealLight }}>{group.author}</p>
+        <p style={{ margin: '6px 0 0', fontSize: '11px', color: T.subtle, lineHeight: 1.5 }}>
+          {grouped ? group.formats.map(f => f.label).join(' · ') : FORMAT_LABELS[copy.format] || copy.format}
+        </p>
+        {editions.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px' }}>
+            {editions.slice(0, 2).map(name => <span key={name} style={badgeStyle}>{name}</span>)}
+            {editions.length > 2 && <span style={badgeStyle}>+{editions.length - 2} more</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Titles that differ only in capitals or punctuation count as the same.
+const sameTitleKey = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+// Every copy you own of one book: tap Edit for a copy's details, ★ to make it the card's cover.
+function CopiesSheet({ group, onClose, onEditCopy, onMakeCover, onAddFormat }) {
+  const multiple = group.copies.length > 1
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: T.surface, borderRadius: '20px', maxWidth: '480px', margin: '0 auto', overflow: 'hidden', border: `1px solid ${T.tealBorder}`, fontFamily: 'Georgia, serif' }}>
+        <div style={{ height: '240px', background: T.card, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
+          {group.cover
+            ? <img src={group.cover} alt={group.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            : <span style={{ fontSize: '80px' }}>📚</span>}
+          <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(to top, ${T.surface} 0%, transparent 50%)` }} />
+          <button onClick={onClose} aria-label="Close" style={{ position: 'absolute', top: '16px', right: '16px', background: 'rgba(0,0,0,0.6)', border: 'none', color: T.white, fontSize: '20px', cursor: 'pointer', borderRadius: '50%', width: '36px', height: '36px' }}>×</button>
+        </div>
+        <div style={{ padding: '20px' }}>
+          <h2 style={{ color: T.white, margin: '0 0 4px', fontSize: '22px' }}>{group.title}</h2>
+          <p style={{ color: T.tealLight, margin: '0 0 6px', fontSize: '15px' }}>{group.author}</p>
+          {group.series && <p style={{ color: T.subtle, fontSize: '13px', margin: '0 0 6px' }}>📖 {group.series}{group.volume ? ` #${group.volume}` : ''}</p>}
+          <p style={{ color: T.subtle, fontSize: '13px', margin: '0 0 16px' }}>
+            {multiple ? `You own ${group.copies.length} copies` : 'You own 1 copy'} · {group.formats.map(f => f.label).join(' · ')}
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {group.copies.map(copy => (
+              <div key={copy.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', background: T.card, borderRadius: '12px', padding: '10px', border: `1px solid ${copy.is_main_copy ? T.goldBorder : T.tealBorder}` }}>
+                <div style={{ width: '48px', height: '72px', flexShrink: 0, borderRadius: '6px', overflow: 'hidden', background: T.surface, display: 'grid', placeItems: 'center' }}>
+                  {copy.cover_image_url
+                    ? <img src={copy.cover_image_url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    : <span style={{ fontSize: '22px' }}>{copy.format === 'audiobook' ? '🎧' : copy.format === 'ebook' ? '📱' : '📖'}</span>}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p style={{ margin: 0, color: T.white, fontWeight: 'bold', fontSize: '14px' }}>
+                    {FORMAT_LABELS[copy.format] || copy.format || 'Copy'}
+                    {copy.is_main_copy && <span style={{ color: T.goldLight, fontWeight: 'normal', fontSize: '12px' }}> · ★ cover</span>}
+                  </p>
+                  {copy.edition_name && <p style={{ margin: '2px 0 0', color: T.goldLight, fontSize: '12px' }}>{copy.edition_name}{isSpecialEdition(copy) ? ' ✨' : ''}</p>}
+                  {copy.special_features && <p style={{ margin: '2px 0 0', color: T.subtle, fontSize: '12px' }}>{copy.special_features}</p>}
+                  {sameTitleKey(copy.title) !== sameTitleKey(group.title) && <p style={{ margin: '2px 0 0', color: T.subtle, fontSize: '11px', fontStyle: 'italic' }}>{copy.title}</p>}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flexShrink: 0 }}>
+                  <button onClick={() => onEditCopy(copy)} style={{ padding: '6px 10px', borderRadius: '8px', background: T.teal, color: T.white, border: 'none', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif' }}>✏️ Edit</button>
+                  {multiple && (
+                    <button onClick={() => onMakeCover(copy)} title={copy.cover_image_url ? '' : 'This copy has no photo yet — add one with Edit'}
+                      style={{ padding: '6px 10px', borderRadius: '8px', background: copy.is_main_copy ? T.goldDim : 'rgba(255,255,255,0.06)', color: copy.is_main_copy ? T.goldLight : T.muted, border: `1px solid ${copy.is_main_copy ? T.goldBorder : T.tealBorder}`, fontSize: '11px', cursor: 'pointer', fontFamily: 'Georgia, serif' }}>
+                      {copy.is_main_copy ? '★ Cover' : '☆ Make cover'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button onClick={onAddFormat} style={{ width: '100%', marginTop: '16px', padding: '12px', borderRadius: '10px', background: 'rgba(255,255,255,0.05)', color: T.tealLight, border: `1px dashed ${T.tealBorder}`, fontSize: '14px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif' }}>
+            + Add another format
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 
 function BookDetailModal({ book, onClose, onSave }) {
   const [editing, setEditing] = useState(false)
