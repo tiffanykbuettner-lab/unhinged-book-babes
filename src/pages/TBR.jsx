@@ -77,7 +77,7 @@ export default function TBR() {
       const [worksResult, entriesResult, ownedResult, editionsResult] = await Promise.all([
         fetchAll(() => supabase
           .from('works')
-          .select('id, title, primary_author, series_name, series_position, description')
+          .select('id, title, primary_author, series_name, series_position, description, cover_image_url')
           .order('title', { ascending: true })
           .order('id', { ascending: true })),
         fetchAll(() => supabase
@@ -349,9 +349,9 @@ export default function TBR() {
                   key={work.id}
                   style={{ display: 'flex', flexDirection: 'column', background: T.surface, border: `1px solid ${T.goldBorder}`, borderRadius: '14px', overflow: 'hidden' }}
                 >
-                  {edition?.cover_image_url ? (
+                  {edition?.cover_image_url || work.cover_image_url ? (
                     <img
-                      src={edition.cover_image_url}
+                      src={edition?.cover_image_url || work.cover_image_url}
                       alt={`Cover of ${work.title}`}
                       loading="lazy"
                       style={{ width: '100%', height: '190px', objectFit: 'contain', padding: '12px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.12)' }}

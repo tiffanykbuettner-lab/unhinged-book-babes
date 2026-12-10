@@ -6,6 +6,7 @@ import CoverUpload from '../components/CoverUpload'
 import EditionFilter from '../components/EditionFilter'
 import AddBookModal from '../components/AddBookModal'
 import { fetchAll } from '../lib/fetchAll'
+import FindCovers from '../components/FindCovers'
 import { buildEditionOptions, matchesEdition } from '../lib/editionFacets'
 
 export default function Library() {
@@ -69,7 +70,7 @@ export default function Library() {
   async function fetchBooks(userId) {
     // Loads every book, even past Supabase's 1,000-rows-per-request limit
     const { data } = await fetchAll(() => supabase
-      .from('books').select('*').eq('owner_id', userId)
+      .from('books').select('*, works(cover_image_url)').eq('owner_id', userId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: true }))
     setBooks(data || [])
@@ -150,6 +151,7 @@ export default function Library() {
       </div>
 
       <div style={{ padding: '16px' }}>
+        {!loading && user && <FindCovers onFound={() => fetchBooks(user.id)} />}
         {loading ? (
           <p style={{ color: T.muted, textAlign: 'center', marginTop: '40px' }}>Loading your library...</p>
         ) : filtered.length === 0 ? (
@@ -166,8 +168,8 @@ export default function Library() {
                 onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.03)'; e.currentTarget.style.boxShadow = T.goldGlow }}
                 onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; e.currentTarget.style.boxShadow = '0 4px 20px rgba(0,0,0,0.4)' }}>
                 <div style={{ height: '200px', background: T.surface, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                  {book.cover_image_url
-                    ? <img src={book.cover_image_url} alt={book.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  {book.cover_image_url || book.works?.cover_image_url
+                    ? <img src={book.cover_image_url || book.works?.cover_image_url} alt={book.title} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     : <span style={{ fontSize: '40px' }}>📚</span>}
                 </div>
                 <div style={{ padding: '12px' }}>
@@ -245,8 +247,8 @@ function BookDetailModal({ book, onClose, onSave }) {
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
       <div style={{ background: T.surface, borderRadius: '20px', maxWidth: '480px', margin: '0 auto', overflow: 'hidden', border: `1px solid ${T.tealBorder}` }}>
         <div style={{ height: '280px', background: T.card, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
-          {form.cover_image_url
-            ? <img src={form.cover_image_url} alt={form.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          {form.cover_image_url || book.works?.cover_image_url
+            ? <img src={form.cover_image_url || book.works?.cover_image_url} alt={form.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             : <span style={{ fontSize: '80px' }}>📚</span>}
           <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(to top, ${T.surface} 0%, transparent 50%)` }} />
           <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'rgba(0,0,0,0.6)', border: 'none', color: T.white, fontSize: '20px', cursor: 'pointer', borderRadius: '50%', width: '36px', height: '36px' }}>×</button>
