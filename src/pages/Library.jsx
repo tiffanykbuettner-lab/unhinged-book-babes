@@ -272,6 +272,9 @@ function BookCard({ group, grouped, onOpen }) {
   )
 }
 
+// Titles that differ only in capitals or punctuation count as the same.
+const sameTitleKey = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
 // Every copy you own of one book: tap Edit for a copy's details, ★ to make it the card's cover.
 function CopiesSheet({ group, onClose, onEditCopy, onMakeCover, onAddFormat }) {
   const multiple = group.copies.length > 1
@@ -308,7 +311,7 @@ function CopiesSheet({ group, onClose, onEditCopy, onMakeCover, onAddFormat }) {
                   </p>
                   {copy.edition_name && <p style={{ margin: '2px 0 0', color: T.goldLight, fontSize: '12px' }}>{copy.edition_name}{isSpecialEdition(copy) ? ' ✨' : ''}</p>}
                   {copy.special_features && <p style={{ margin: '2px 0 0', color: T.subtle, fontSize: '12px' }}>{copy.special_features}</p>}
-                  {copy.title !== group.title && <p style={{ margin: '2px 0 0', color: T.subtle, fontSize: '11px', fontStyle: 'italic' }}>{copy.title}</p>}
+                  {sameTitleKey(copy.title) !== sameTitleKey(group.title) && <p style={{ margin: '2px 0 0', color: T.subtle, fontSize: '11px', fontStyle: 'italic' }}>{copy.title}</p>}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flexShrink: 0 }}>
                   <button onClick={() => onEditCopy(copy)} style={{ padding: '6px 10px', borderRadius: '8px', background: T.teal, color: T.white, border: 'none', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif' }}>✏️ Edit</button>
