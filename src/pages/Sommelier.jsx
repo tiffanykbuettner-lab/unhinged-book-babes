@@ -89,7 +89,7 @@ export default function Sommelier() {
 
         const [worksResult, entriesResult, copiesResult, editionsResult, preferencesResult, ratedResult] = await Promise.all([
           fetchAll(() => supabase.from('works')
-            .select('id, title, primary_author, series_name, series_position, description')
+            .select('id, title, primary_author, series_name, series_position, description, cover_image_url')
             .order('title', { ascending: true }).order('id', { ascending: true })),
           fetchAll(() => supabase.from('tbr_entries')
             .select('id, user_id, work_id, status, priority, user_notes, added_via')
@@ -437,8 +437,8 @@ function PickCard({ item, why }) {
 
   return (
     <article style={{ display: 'flex', flexDirection: 'column', background: T.surface, border: `1px solid ${T.goldBorder}`, borderRadius: '14px', overflow: 'hidden' }}>
-      {edition?.cover_image_url
-        ? <img src={edition.cover_image_url} alt={`Cover of ${item.title}`} loading="lazy" style={{ width: '100%', height: '200px', objectFit: 'contain', padding: '12px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.12)' }} />
+      {edition?.cover_image_url || item.cover_image_url
+        ? <img src={edition?.cover_image_url || item.cover_image_url} alt={`Cover of ${item.title}`} loading="lazy" style={{ width: '100%', height: '200px', objectFit: 'contain', padding: '12px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.12)' }} />
         : <div aria-hidden="true" style={{ height: '90px', display: 'grid', placeItems: 'center', fontSize: '32px', background: 'rgba(0,0,0,0.12)' }}>📖</div>}
       <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '9px', flex: 1 }}>
         <h3 style={{ fontFamily: 'Georgia, serif', fontSize: '19px', lineHeight: 1.3, margin: 0 }}>{item.title}</h3>
