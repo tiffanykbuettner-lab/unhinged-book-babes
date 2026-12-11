@@ -9,6 +9,7 @@ import { fetchAll } from '../lib/fetchAll'
 import FindCovers from '../components/FindCovers'
 import { buildEditionOptions } from '../lib/editionFacets'
 import { groupBooks, filterGroups, sortGroups, isSpecialEdition, FORMAT_LABELS } from '../lib/libraryGroups'
+import { READING_STATUSES, STATUS_LABELS, ENTRY_FIELDS, setReadingStatus, setFinishedDate } from '../lib/readingStatus'
 
 const GROUP_PREF_KEY = 'bookcellar.library.groupByBook'
 
@@ -30,14 +31,19 @@ export default function Library() {
   const [editionFilter, setEditionFilter] = useState('all')
   const [sortBy, setSortBy] = useState('recent')
   const [groupByBook, setGroupByBook] = useState(readGroupPref)
+  const [entries, setEntries] = useState([])
+  const [statusFilter, setStatusFilter] = useState('all')
 
   const editionOptions = useMemo(() => buildEditionOptions(books), [books])
-  const filtersActive = search.trim() !== '' || formatFilter !== 'all' || editionFilter !== 'all'
+  const filtersActive = search.trim() !== '' || formatFilter !== 'all' || editionFilter !== 'all' || statusFilter !== 'all'
+  const entriesByWork = useMemo(() => new Map(entries.map(entry => [entry.work_id, entry])), [entries])
 
   const groups = useMemo(() => groupBooks(books, groupByBook), [books, groupByBook])
   const shown = useMemo(
-    () => sortGroups(filterGroups(groups, { search, formatFilter, editionFilter }), sortBy),
-    [groups, search, formatFilter, editionFilter, sortBy]
+    () => sortGroups(filterGroups(groups, { search, formatFilter, editionFilter }), sortBy)
+      .filter(group => statusFilter === 'all'
+        || (statusFilter === 'none' ? !entriesByWork.get(group.workId) : entriesByWork.get(group.workId)?.status === statusFilter)),
+    [groups, search, formatFilter, editionFilter, sortBy, statusFilter, entriesByWork]
   )
   const selectedGroup = selectedGroupKey ? groups.find(group => group.key === selectedGroupKey) : null
 
@@ -45,6 +51,7 @@ export default function Library() {
     setSearch('')
     setFormatFilter('all')
     setEditionFilter('all')
+    setStatusFilter('all')
   }
 
   function chooseGrouping(value) {
@@ -67,6 +74,25 @@ export default function Library() {
       .order('id', { ascending: true }))
     setBooks(data || [])
     setLoading(false)
+    // Reading status lives on your reading list (shared with My TBR and the Reading Tracker).
+    const { data: entryRows } = await fetchAll(() => supabase
+      .from('tbr_entries').select(ENTRY_FIELDS).eq('user_id', userId).order('id', { ascending: true }))
+    setEntries(entryRows || [])
+  }
+
+  async function changeStatus(group, status, finishedAt) {
+    if (!group.workId) return
+    try {
+      const saved = await setReadingStatus({ userId: user.id, workId: group.workId, status, existing: entriesByWork.get(group.workId), finishedAt })
+      setEntries(current => [...current.filter(entry => entry.id !== saved.id), saved])
+    } catch (err) { alert(err.message) }
+  }
+
+  async function changeFinishedDate(entry, date) {
+    try {
+      const saved = await setFinishedDate(entry.id, date)
+      setEntries(current => current.map(item => (item.id === saved.id ? saved : item)))
+    } catch (err) { alert(err.message) }
   }
 
   // ★ Make this the cover: one main copy per book. Tapping it again on the main copy un-picks it.
@@ -156,6 +182,19 @@ export default function Library() {
               <option value="author">Author A–Z</option>
             </select>
           </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: T.muted, fontSize: '12px', fontFamily: 'Georgia, serif' }}>
+            Status
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value)}
+              aria-label="Filter by reading status"
+              style={{ padding: '6px 10px', borderRadius: '20px', border: `1px solid ${T.tealBorder}`, background: T.surface, color: T.white, fontSize: '12px', fontFamily: 'Georgia, serif', cursor: 'pointer' }}
+            >
+              <option value="all">All</option>
+              {READING_STATUSES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              <option value="none">No status yet</option>
+            </select>
+          </label>
           <div role="group" aria-label="How to show your books" style={{ display: 'inline-flex', borderRadius: '20px', border: `1px solid ${T.tealBorder}`, overflow: 'hidden' }}>
             <button onClick={() => chooseGrouping(true)} aria-pressed={groupByBook} style={toggleButton(groupByBook)}>Group by book</button>
             <button onClick={() => chooseGrouping(false)} aria-pressed={!groupByBook} style={toggleButton(!groupByBook)}>Every copy</button>
@@ -181,7 +220,7 @@ export default function Library() {
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '16px' }}>
             {shown.map(group => (
-              <BookCard key={group.key} group={group} grouped={groupByBook}
+              <BookCard key={group.key} group={group} grouped={groupByBook} entry={entriesByWork.get(group.workId)}
                 onOpen={() => (groupByBook ? setSelectedGroupKey(group.key) : setSelectedBook(group.copies[0]))} />
             ))}
           </div>
@@ -192,6 +231,9 @@ export default function Library() {
       {selectedGroup && !selectedBook && !addFormatFor && (
         <CopiesSheet
           group={selectedGroup}
+          entry={entriesByWork.get(selectedGroup.workId)}
+          onStatus={(status, finishedAt) => changeStatus(selectedGroup, status, finishedAt)}
+          onFinishedDate={date => changeFinishedDate(entriesByWork.get(selectedGroup.workId), date)}
           onClose={() => setSelectedGroupKey(null)}
           onEditCopy={copy => setSelectedBook(copy)}
           onMakeCover={copy => setMainCopy(selectedGroup, copy)}
@@ -236,7 +278,7 @@ export default function Library() {
 
 const badgeStyle = { display: 'inline-block', background: T.goldDim, color: T.goldLight, borderRadius: '6px', padding: '2px 8px', fontSize: '10px', border: `1px solid ${T.goldBorder}` }
 
-function BookCard({ group, grouped, onOpen }) {
+function BookCard({ group, grouped, entry, onOpen }) {
   const single = group.copies.length === 1
   const copy = group.copies[0]
   const editions = grouped ? group.editions : (copy.edition_name ? [copy.edition_name] : [])
@@ -258,6 +300,7 @@ function BookCard({ group, grouped, onOpen }) {
       <div style={{ padding: '12px' }}>
         <p style={{ margin: 0, fontWeight: 'bold', fontSize: '13px', color: T.white, lineHeight: '1.3' }}>{group.title}</p>
         <p style={{ margin: '4px 0 0', fontSize: '12px', color: T.tealLight }}>{group.author}</p>
+        {entry && <StatusPill entry={entry} />}
         <p style={{ margin: '6px 0 0', fontSize: '11px', color: T.subtle, lineHeight: 1.5 }}>
           {grouped ? group.formats.map(f => f.label).join(' · ') : FORMAT_LABELS[copy.format] || copy.format}
         </p>
@@ -272,11 +315,66 @@ function BookCard({ group, grouped, onOpen }) {
   )
 }
 
+const STATUS_COLORS = { read: '#7bc6a4', currently_reading: '#e8c37a', want_to_read: '#9fb4d9', paused_dnf: '#b49aa6' }
+
+function shortDate(iso) {
+  if (!iso) return ''
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function StatusPill({ entry }) {
+  const item = READING_STATUSES.find(status => status.value === entry.status)
+  if (!item) return null
+  return (
+    <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '10px', fontWeight: 'bold', color: STATUS_COLORS[entry.status], border: `1px solid ${STATUS_COLORS[entry.status]}55`, borderRadius: '10px', padding: '1px 8px' }}>
+      {item.icon} {item.short}{entry.status === 'read' && entry.finished_at ? ` · ${shortDate(entry.finished_at)}` : ''}
+    </span>
+  )
+}
+
+// Reading status for one book: Want to read / In progress / Read (with the date you finished) / DNF.
+function StatusPicker({ entry, onStatus, onFinishedDate }) {
+  const [saving, setSaving] = useState(false)
+  async function pick(status) {
+    if (saving || status === entry?.status) return
+    setSaving(true)
+    await onStatus(status)
+    setSaving(false)
+  }
+  return (
+    <div style={{ margin: '0 0 16px', padding: '12px', borderRadius: '12px', background: T.card, border: `1px solid ${T.tealBorder}` }}>
+      <p style={{ margin: '0 0 8px', color: T.tealLight, fontSize: '12px', fontWeight: 'bold' }}>Reading status</p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+        {READING_STATUSES.map(item => {
+          const active = entry?.status === item.value
+          return (
+            <button key={item.value} onClick={() => pick(item.value)} disabled={saving} aria-pressed={active}
+              style={{ padding: '6px 12px', borderRadius: '16px', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '12px', fontWeight: 'bold',
+                border: `1px solid ${active ? STATUS_COLORS[item.value] : T.tealBorder}`, background: active ? `${STATUS_COLORS[item.value]}22` : 'transparent', color: active ? STATUS_COLORS[item.value] : T.muted }}>
+              {item.icon} {item.label}
+            </button>
+          )
+        })}
+      </div>
+      {entry?.status === 'read' && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px', color: T.subtle, fontSize: '12px' }}>
+          Finished on
+          <input type="date" value={entry.finished_at || ''} onChange={e => onFinishedDate(e.target.value)}
+            style={{ padding: '4px 8px', borderRadius: '8px', border: `1px solid ${T.tealBorder}`, background: T.surface, color: T.white, fontFamily: 'Georgia, serif', colorScheme: 'dark' }} />
+          {!entry.finished_at && <span style={{ color: T.goldLight }}>· not on your Tracker shelves until it has a date</span>}
+        </label>
+      )}
+      {!entry && <p style={{ margin: '8px 0 0', color: T.subtle, fontSize: '11px' }}>{STATUS_LABELS.want_to_read}, {STATUS_LABELS.currently_reading} or {STATUS_LABELS.read} — your choice also shows on My TBR.</p>}
+    </div>
+  )
+}
+
 // Titles that differ only in capitals or punctuation count as the same.
 const sameTitleKey = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 // Every copy you own of one book: tap Edit for a copy's details, ★ to make it the card's cover.
-function CopiesSheet({ group, onClose, onEditCopy, onMakeCover, onAddFormat }) {
+function CopiesSheet({ group, entry, onStatus, onFinishedDate, onClose, onEditCopy, onMakeCover, onAddFormat }) {
   const multiple = group.copies.length > 1
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
@@ -295,6 +393,7 @@ function CopiesSheet({ group, onClose, onEditCopy, onMakeCover, onAddFormat }) {
           <p style={{ color: T.subtle, fontSize: '13px', margin: '0 0 16px' }}>
             {multiple ? `You own ${group.copies.length} copies` : 'You own 1 copy'} · {group.formats.map(f => f.label).join(' · ')}
           </p>
+          {group.workId && <StatusPicker entry={entry} onStatus={onStatus} onFinishedDate={onFinishedDate} />}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {group.copies.map(copy => (

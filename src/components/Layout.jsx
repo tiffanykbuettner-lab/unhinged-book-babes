@@ -9,6 +9,7 @@ import {
   BookMarked,
   WandSparkles,
   Download,
+  LibraryBig,
   Ellipsis,
   X,
 } from 'lucide-react'
@@ -20,6 +21,7 @@ const navItems = [
   { to: '/', label: 'My Library', short: 'Library', Icon: BookOpen, primary: true },
   { to: '/tbr', label: 'My TBR', short: 'TBR', Icon: BookMarked, primary: true },
   { to: '/sommelier', label: 'Book Sommelier', short: 'Sommelier', Icon: WandSparkles, primary: true },
+  { to: '/tracker', label: 'Reading Tracker', short: 'Tracker', Icon: LibraryBig },
   { to: '/pending', label: 'On the Way', short: 'On the Way', Icon: PackageCheck, primary: true },
   { to: '/wishlist', label: 'Wishlist', short: 'Wishlist', Icon: Heart },
   { to: '/friends', label: 'Book Besties', short: 'Besties', Icon: UsersRound },

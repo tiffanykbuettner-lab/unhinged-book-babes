@@ -6,6 +6,7 @@ import { fetchAll } from '../lib/fetchAll'
 import { loadBookTags, emptyTags } from '../lib/bookTags'
 import { SPICE_LABELS } from '../lib/tagVocabulary'
 import TBRDiscoveries from '../components/TBRDiscoveries'
+import { statusChanges } from '../lib/readingStatus'
 import TagEditor from '../components/TagEditor'
 import AddToTbrDialog from '../components/AddToTbrDialog'
 
@@ -82,7 +83,7 @@ export default function TBR() {
           .order('id', { ascending: true })),
         fetchAll(() => supabase
           .from('tbr_entries')
-          .select('id, user_id, work_id, status, priority, user_notes, added_via')
+          .select('id, user_id, work_id, status, started_at, finished_at, read_format, priority, user_notes, added_via')
           .eq('user_id', user.id)
           .order('id', { ascending: true })),
         fetchAll(() => supabase
@@ -179,7 +180,7 @@ export default function TBR() {
           status: 'want_to_read',
           added_via: 'manual',
         })
-        .select('id, user_id, work_id, status, priority, user_notes, added_via')
+        .select('id, user_id, work_id, status, started_at, finished_at, read_format, priority, user_notes, added_via')
         .single()
 
       if (insertError) throw insertError
@@ -203,9 +204,9 @@ export default function TBR() {
     try {
       const { data, error: updateError } = await supabase
         .from('tbr_entries')
-        .update({ status: nextStatus })
+        .update(statusChanges(nextStatus, entry))
         .eq('id', entry.id)
-        .select('id, user_id, work_id, status, priority, user_notes, added_via')
+        .select('id, user_id, work_id, status, started_at, finished_at, read_format, priority, user_notes, added_via')
         .single()
 
       if (updateError) throw updateError
