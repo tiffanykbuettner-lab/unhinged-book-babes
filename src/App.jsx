@@ -16,6 +16,7 @@ import GoodreadsImport from './pages/GoodreadsImport'
 import GoodreadsReview from './pages/GoodreadsReview'
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
+import Tracker from './pages/Tracker'
 
 function ImportWrapper() {
   const navigate = useNavigate()
@@ -54,6 +55,7 @@ function App() {
           <Route path="/profile" element={<Profile />} />
           <Route path="/tbr" element={<TBR />} />
           <Route path="/sommelier" element={<Sommelier />} />
+          <Route path="/tracker" element={<Tracker />} />
           <Route path="/goodreads-import" element={<GoodreadsImport />} />
           <Route path="/goodreads-review" element={<GoodreadsReview />} />
         </Route>
