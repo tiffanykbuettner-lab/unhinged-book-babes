@@ -5,6 +5,9 @@
 import { useEffect, useState } from 'react'
 import { addToTbr } from '../lib/addToTbr'
 import { T } from '../lib/theme'
+import OptionalTags from './OptionalTags'
+import { tagDraft, draftHasTags, saveMyTags } from '../lib/bookTags'
+import { todayISO } from '../lib/readingStatus'
 
 const FORMATS = [
   { value: 'hardcover', label: 'Hardcover' },
@@ -40,6 +43,7 @@ export default function AddToTbrDialog({ book, editable = false, boughtIt = fals
   const [status, setStatus] = useState(initialStatus)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [tags, setTags] = useState(() => tagDraft(null))
 
   useEffect(() => {
     const onKey = event => { if (event.key === 'Escape' && !saving) onClose() }
@@ -56,8 +60,11 @@ export default function AddToTbrDialog({ book, editable = false, boughtIt = fals
     try {
       const result = await addToTbr({
         ...book, ...form, seriesPosition: form.seriesPosition === '' ? null : Number(form.seriesPosition),
-        owned, format: format || null, status,
+        owned, format: format || null, status, today: todayISO(),
       })
+      if (draftHasTags(tags) && result.workId) {
+        try { await saveMyTags(result.workId, { tags, partial: true }) } catch (err) { alert(`The book was added, but your tags weren't saved: ${err.message}`) }
+      }
       await onAdded(result, { owned })
     } catch (err) {
       setError(err?.message || 'Adding failed.')
@@ -135,6 +142,8 @@ export default function AddToTbrDialog({ book, editable = false, boughtIt = fals
             {STATUSES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </div>
+
+        <OptionalTags draft={tags} setDraft={setTags} />
 
         {error && <div role="alert" style={{ color: '#f3b3b9', fontSize: '13px' }}>{error}</div>}
 

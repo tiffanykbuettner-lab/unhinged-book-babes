@@ -5,6 +5,8 @@ import BarcodeScanner from './BarcodeScanner'
 import CoverUpload from './CoverUpload'
 import Autocomplete from './Autocomplete'
 import { cleanGoodreadsTitle, normalizeText } from '../lib/goodreadsMatching'
+import OptionalTags from './OptionalTags'
+import { tagDraft, draftHasTags, saveMyTags } from '../lib/bookTags'
 
 // The catalog book with the same title (ignoring "(...)" endings) and author, if any.
 async function findCatalogWork(title, author) {
@@ -29,6 +31,7 @@ export default function AddBookModal({ onClose, onSave, userId, initial = {}, he
   const [showScanner, setShowScanner] = useState(false)
   const [authorSuggestions, setAuthorSuggestions] = useState([])
   const [seriesSuggestions, setSeriesSuggestions] = useState([])
+  const [tags, setTags] = useState(() => tagDraft(null))
 
   useEffect(() => {
     async function fetchSuggestions() {
@@ -86,8 +89,12 @@ export default function AddBookModal({ onClose, onSave, userId, initial = {}, he
     const { data: saved, error } = await supabase.from('books').insert({
       ...form, owner_id: userId, publication_year: form.publication_year ? parseInt(form.publication_year) : null,
       ...(workId ? { work_id: workId } : {}),
-    }).select('id, title').single()
+    }).select('id, title, work_id').single()
     if (error) { alert('Error: ' + error.message); setLoading(false); return }
+    // Your tags (if you picked any) — only the types you filled in; the Sommelier fills the rest later.
+    if (draftHasTags(tags) && saved.work_id) {
+      try { await saveMyTags(saved.work_id, { tags, partial: true }) } catch (err) { alert(`The book was added, but your tags weren't saved: ${err.message}`) }
+    }
     setLoading(false)
     onSave(saved)
   }
@@ -144,6 +151,7 @@ export default function AddBookModal({ onClose, onSave, userId, initial = {}, he
               <input value={form.cover_image_url} onChange={e => update('cover_image_url', e.target.value)} placeholder="Or paste image URL" style={{ ...inputStyle, marginTop: '8px' }} />
             </div>
             <div><label style={labelStyle}>Notes</label><textarea value={form.notes} onChange={e => update('notes', e.target.value)} placeholder="Any extra notes..." rows={3} style={{ ...inputStyle, resize: 'vertical' }} /></div>
+            <OptionalTags draft={tags} setDraft={setTags} />
             <button onClick={handleSave} disabled={loading} style={{ width: '100%', padding: '14px', borderRadius: '10px', background: T.teal, color: T.white, border: 'none', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', boxShadow: '0 4px 15px rgba(13,148,136,0.4)' }}>
               {loading ? 'Saving...' : saveLabel}
             </button>
