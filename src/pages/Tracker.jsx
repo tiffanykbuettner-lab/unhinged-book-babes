@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import { fetchAll } from '../lib/fetchAll'
-import { loadBookTags } from '../lib/bookTags'
+import { loadBookTags, emptyTags } from '../lib/bookTags'
+import TagEditor from '../components/TagEditor'
 import { ENTRY_FIELDS, setFinishedDate, setReadingStatus, todayISO, READING_STATUSES } from '../lib/readingStatus'
 import { MONTHS, shelvesForYear, yearStats, yearsWithReads, streaks, badges } from '../lib/readingStats'
 
@@ -36,6 +37,7 @@ export default function Tracker() {
   const [year, setYear] = useState(thisYear)
   const [openRead, setOpenRead] = useState(null)
   const [editingGoal, setEditingGoal] = useState(false)
+  const [tagEditing, setTagEditing] = useState(null)
 
   useEffect(() => {
     async function load() {
@@ -159,7 +161,24 @@ export default function Tracker() {
       </div>
 
       {openRead && <SpineDetail read={openRead} onClose={() => setOpenRead(null)} onDate={date => updateDate(openRead.entryId, date)}
-        onFormat={format => updateFormat(openRead.entryId, format)} onUnread={status => moveOffShelf(openRead, status)} />}
+        onFormat={format => updateFormat(openRead.entryId, format)} onUnread={status => moveOffShelf(openRead, status)}
+        onEditTags={() => setTagEditing({ work: { id: openRead.workId, title: openRead.title, primary_author: openRead.author }, tags: openRead.tags })} />}
+      {tagEditing && (
+        <TagEditor work={tagEditing.work} tags={tagEditing.tags} onClose={() => setTagEditing(null)}
+          onSaved={async saved => {
+            const workId = tagEditing.work.id
+            if (saved) {
+              const updated = { ...emptyTags(), ...saved, edited: true }
+              setTagsByWork(current => new Map(current).set(workId, updated))
+              setOpenRead(current => (current && current.workId === workId ? { ...current, tags: updated } : current))
+            } else {
+              const { tagsByWork: reloaded } = await loadBookTags()
+              setTagsByWork(reloaded)
+              setOpenRead(current => (current && current.workId === workId ? { ...current, tags: reloaded.get(workId) || null } : current))
+            }
+            setTagEditing(null)
+          }} />
+      )}
     </div>
   )
 }
@@ -378,7 +397,7 @@ function UndatedPile({ items, onDate }) {
   )
 }
 
-function SpineDetail({ read, onClose, onDate, onFormat, onUnread }) {
+function SpineDetail({ read, onClose, onDate, onFormat, onUnread, onEditTags }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
       <div onClick={e => e.stopPropagation()} style={{ background: T.surface, borderRadius: '20px', maxWidth: '420px', margin: '40px auto', border: `1px solid ${T.goldBorder}`, overflow: 'hidden', fontFamily: 'Georgia, serif' }}>
@@ -408,6 +427,13 @@ function SpineDetail({ read, onClose, onDate, onFormat, onUnread }) {
               {['hardcover', 'paperback', 'ebook', 'audiobook'].map(format => <option key={format} value={format}>{FORMAT_NAMES[format]}</option>)}
             </select>
           </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ color: T.subtle, fontSize: '12px', flex: 1, minWidth: '160px' }}>
+              {read.tags?.edited ? '✓ Your tags' : read.tags ? 'Tagged by the Sommelier' : 'Not tagged yet'}
+              {read.tags?.spice_level != null ? ` · ${'🌶️'.repeat(read.tags.spice_level) || 'no spice'}` : ''}
+            </span>
+            <button onClick={onEditTags} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', background: T.gold, color: '#28121f', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>✎ Edit my tags</button>
+          </div>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             <span style={{ color: T.subtle, fontSize: '12px', alignSelf: 'center' }}>Not actually finished?</span>
             {READING_STATUSES.filter(item => item.value !== 'read').map(item => (

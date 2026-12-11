@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react'
 import { T } from '../lib/theme'
 import { TAG_VOCABULARY, SPICE_LABELS } from '../lib/tagVocabulary'
-import { saveMyTags } from '../lib/bookTags'
+import { saveMyTags, tagDraft } from '../lib/bookTags'
 
 const SECTIONS = [
   { key: 'genre', label: 'Genre' },
@@ -24,12 +24,56 @@ const pill = selected => ({
 
 const button = { padding: '10px 16px', borderRadius: '9px', border: `1px solid ${T.goldBorder}`, background: T.surface, color: T.goldLight, cursor: 'pointer', fontSize: '13px', fontFamily: 'inherit' }
 
+// The spice + tag pills on their own, for the add-a-book forms.
+export function TagPicker({ draft, setDraft }) {
+  function toggle(key, value) {
+    setDraft(current => ({
+      ...current,
+      [key]: current[key].includes(value) ? current[key].filter(item => item !== value) : [...current[key], value],
+    }))
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+      <section>
+        <h3 style={{ color: T.goldLight, fontSize: '13px', margin: '0 0 8px' }}>Spice</h3>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          {[0, 1, 2, 3, 4, 5].map(level => (
+            <button key={level} type="button" aria-pressed={draft.spice_level === level}
+              onClick={() => setDraft(current => ({ ...current, spice_level: level }))} style={pill(draft.spice_level === level)}>
+              {level === 0 ? '' : `${'🌶️'.repeat(level)} `}{SPICE_LABELS[level]}
+            </button>
+          ))}
+          <button type="button" aria-pressed={draft.spice_level == null}
+            onClick={() => setDraft(current => ({ ...current, spice_level: null }))} style={pill(draft.spice_level == null)}>
+            Not sure
+          </button>
+        </div>
+      </section>
+      {SECTIONS.map(({ key, label, note }) => {
+        const options = [...TAG_VOCABULARY[key], ...draft[key].filter(value => !TAG_VOCABULARY[key].includes(value))]
+        return (
+          <section key={key}>
+            <h3 style={{ color: key === 'content_warning' ? '#f0c27a' : T.goldLight, fontSize: '13px', margin: '0 0 4px' }}>
+              {label} <span style={{ color: T.muted, fontWeight: 400 }}>({draft[key].length})</span>
+            </h3>
+            {note && <p style={{ color: T.muted, fontSize: '12px', margin: '0 0 8px' }}>{note}</p>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: note ? 0 : '8px' }}>
+              {options.map(value => (
+                <button key={value} type="button" aria-pressed={draft[key].includes(value)}
+                  onClick={() => toggle(key, value)} style={pill(draft[key].includes(value))}>
+                  {value}
+                </button>
+              ))}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function TagEditor({ work, tags, onClose, onSaved }) {
-  const [draft, setDraft] = useState(() => ({
-    genre: [...(tags?.genre || [])], trope: [...(tags?.trope || [])], mood: [...(tags?.mood || [])],
-    season: [...(tags?.season || [])], content_warning: [...(tags?.content_warning || [])],
-    spice_level: tags?.spice_level ?? null,
-  }))
+  const [draft, setDraft] = useState(() => tagDraft(tags))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -38,13 +82,6 @@ export default function TagEditor({ work, tags, onClose, onSaved }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose, saving])
-
-  function toggle(key, value) {
-    setDraft(current => ({
-      ...current,
-      [key]: current[key].includes(value) ? current[key].filter(item => item !== value) : [...current[key], value],
-    }))
-  }
 
   async function save(payload) {
     setSaving(true)
@@ -62,7 +99,7 @@ export default function TagEditor({ work, tags, onClose, onSaved }) {
     <div
       role="dialog" aria-modal="true" aria-label={`Edit tags for ${work.title}`}
       onClick={event => { if (event.target === event.currentTarget && !saving) onClose() }}
-      style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(10,5,9,0.72)', display: 'grid', placeItems: 'center', padding: '16px' }}
+      style={{ position: 'fixed', inset: 0, zIndex: 150, background: 'rgba(10,5,9,0.72)', display: 'grid', placeItems: 'center', padding: '16px' }}
     >
       <div style={{
         background: T.bg, border: `1px solid ${T.goldBorder}`, borderRadius: '16px', width: '100%', maxWidth: '640px',
@@ -79,42 +116,8 @@ export default function TagEditor({ work, tags, onClose, onSaved }) {
           )}
         </div>
 
-        <div style={{ padding: '16px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <section>
-            <h3 style={{ color: T.goldLight, fontSize: '13px', margin: '0 0 8px' }}>Spice</h3>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-              {[0, 1, 2, 3, 4, 5].map(level => (
-                <button key={level} type="button" aria-pressed={draft.spice_level === level}
-                  onClick={() => setDraft(current => ({ ...current, spice_level: level }))} style={pill(draft.spice_level === level)}>
-                  {level === 0 ? '' : `${'🌶️'.repeat(level)} `}{SPICE_LABELS[level]}
-                </button>
-              ))}
-              <button type="button" aria-pressed={draft.spice_level == null}
-                onClick={() => setDraft(current => ({ ...current, spice_level: null }))} style={pill(draft.spice_level == null)}>
-                Not sure
-              </button>
-            </div>
-          </section>
-
-          {SECTIONS.map(({ key, label, note }) => {
-            const options = [...TAG_VOCABULARY[key], ...draft[key].filter(value => !TAG_VOCABULARY[key].includes(value))]
-            return (
-              <section key={key}>
-                <h3 style={{ color: key === 'content_warning' ? '#f0c27a' : T.goldLight, fontSize: '13px', margin: '0 0 4px' }}>
-                  {label} <span style={{ color: T.muted, fontWeight: 400 }}>({draft[key].length})</span>
-                </h3>
-                {note && <p style={{ color: T.muted, fontSize: '12px', margin: '0 0 8px' }}>{note}</p>}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: note ? 0 : '8px' }}>
-                  {options.map(value => (
-                    <button key={value} type="button" aria-pressed={draft[key].includes(value)}
-                      onClick={() => toggle(key, value)} style={pill(draft[key].includes(value))}>
-                      {value}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )
-          })}
+        <div style={{ padding: '16px 22px', overflowY: 'auto' }}>
+          <TagPicker draft={draft} setDraft={setDraft} />
         </div>
 
         <div style={{ padding: '14px 22px', borderTop: `1px solid ${T.goldBorder}`, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>

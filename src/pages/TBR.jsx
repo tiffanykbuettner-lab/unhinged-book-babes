@@ -212,7 +212,9 @@ export default function TBR() {
       if (updateError) throw updateError
 
       setEntries(current => current.map(item => item.id === data.id ? data : item))
-      setNotice(`Reading status updated to "${statusLabels[nextStatus]}".`)
+      setNotice(nextStatus === 'read'
+        ? 'Marked as Read 🎉 It\'s on your Tracker shelf. Tap "✎ Edit tags" on the card to add your take while it\'s fresh.'
+        : `Reading status updated to "${statusLabels[nextStatus]}".`)
     } catch (err) {
       setError(err?.message || 'Could not update reading status.')
     } finally {

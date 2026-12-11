@@ -126,16 +126,20 @@ export default async function handler(req, res) {
 
     // 4. Your TBR
     const { data: existing, error: tbrFindError } = await admin.from('tbr_entries')
-      .select('id, status').eq('user_id', userId).eq('work_id', workId).maybeSingle()
+      .select('id, status, started_at').eq('user_id', userId).eq('work_id', workId).maybeSingle()
     if (tbrFindError) throw tbrFindError
+    // Reading Tracker dates: finished today (the reader's own date, sent by the app) / started today
+    const readerToday = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || '')) ? body.today : new Date().toISOString().slice(0, 10)
+    const dates = status === 'read' ? { finished_at: readerToday }
+      : status === 'currently_reading' && !existing?.started_at ? { started_at: readerToday } : {}
     if (existing) {
-      const changes = { status }
+      const changes = { status, ...dates }
       if (preferredEdition) changes.preferred_edition_id = preferredEdition
       const { error } = await admin.from('tbr_entries').update(changes).eq('id', existing.id)
       if (error) throw error
     } else {
       const { error } = await admin.from('tbr_entries').insert({
-        user_id: userId, work_id: workId, status, added_via: 'manual', preferred_edition_id: preferredEdition,
+        user_id: userId, work_id: workId, status, added_via: 'manual', preferred_edition_id: preferredEdition, ...dates,
       })
       if (error) throw error
     }

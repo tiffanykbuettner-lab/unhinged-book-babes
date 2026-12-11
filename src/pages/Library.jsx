@@ -10,6 +10,8 @@ import FindCovers from '../components/FindCovers'
 import { buildEditionOptions } from '../lib/editionFacets'
 import { groupBooks, filterGroups, sortGroups, isSpecialEdition, FORMAT_LABELS } from '../lib/libraryGroups'
 import { READING_STATUSES, STATUS_LABELS, ENTRY_FIELDS, setReadingStatus, setFinishedDate } from '../lib/readingStatus'
+import TagEditor from '../components/TagEditor'
+import { loadTagsForWork } from '../lib/bookTags'
 
 const GROUP_PREF_KEY = 'bookcellar.library.groupByBook'
 
@@ -33,6 +35,7 @@ export default function Library() {
   const [groupByBook, setGroupByBook] = useState(readGroupPref)
   const [entries, setEntries] = useState([])
   const [statusFilter, setStatusFilter] = useState('all')
+  const [tagEditing, setTagEditing] = useState(null)
 
   const editionOptions = useMemo(() => buildEditionOptions(books), [books])
   const filtersActive = search.trim() !== '' || formatFilter !== 'all' || editionFilter !== 'all' || statusFilter !== 'all'
@@ -85,6 +88,14 @@ export default function Library() {
     try {
       const saved = await setReadingStatus({ userId: user.id, workId: group.workId, status, existing: entriesByWork.get(group.workId), finishedAt })
       setEntries(current => [...current.filter(entry => entry.id !== saved.id), saved])
+    } catch (err) { alert(err.message) }
+  }
+
+  async function openTagEditor(group) {
+    if (!group.workId) return
+    try {
+      const tags = await loadTagsForWork(group.workId)
+      setTagEditing({ work: { id: group.workId, title: group.title, primary_author: group.author }, tags })
     } catch (err) { alert(err.message) }
   }
 
@@ -234,6 +245,7 @@ export default function Library() {
           entry={entriesByWork.get(selectedGroup.workId)}
           onStatus={(status, finishedAt) => changeStatus(selectedGroup, status, finishedAt)}
           onFinishedDate={date => changeFinishedDate(entriesByWork.get(selectedGroup.workId), date)}
+          onEditTags={() => openTagEditor(selectedGroup)}
           onClose={() => setSelectedGroupKey(null)}
           onEditCopy={copy => setSelectedBook(copy)}
           onMakeCover={copy => setMainCopy(selectedGroup, copy)}
@@ -249,6 +261,9 @@ export default function Library() {
           onSave={() => { setAddFormatFor(null); fetchBooks(user.id) }}
           userId={user.id}
         />
+      )}
+      {tagEditing && (
+        <TagEditor work={tagEditing.work} tags={tagEditing.tags} onClose={() => setTagEditing(null)} onSaved={() => setTagEditing(null)} />
       )}
       {selectedBook && <BookDetailModal book={selectedBook} onClose={() => setSelectedBook(null)} onSave={() => { setSelectedBook(null); fetchBooks(user.id) }} />}
       {showBulkScanner && (
@@ -334,13 +349,15 @@ function StatusPill({ entry }) {
 }
 
 // Reading status for one book: Want to read / In progress / Read (with the date you finished) / DNF.
-function StatusPicker({ entry, onStatus, onFinishedDate }) {
+function StatusPicker({ entry, onStatus, onFinishedDate, onEditTags }) {
   const [saving, setSaving] = useState(false)
+  const [justFinished, setJustFinished] = useState(false)
   async function pick(status) {
     if (saving || status === entry?.status) return
     setSaving(true)
     await onStatus(status)
     setSaving(false)
+    setJustFinished(status === 'read')
   }
   return (
     <div style={{ margin: '0 0 16px', padding: '12px', borderRadius: '12px', background: T.card, border: `1px solid ${T.tealBorder}` }}>
@@ -365,6 +382,14 @@ function StatusPicker({ entry, onStatus, onFinishedDate }) {
           {!entry.finished_at && <span style={{ color: T.goldLight }}>· not on your Tracker shelves until it has a date</span>}
         </label>
       )}
+      {justFinished && entry?.status === 'read' && (
+        <div style={{ marginTop: '10px', padding: '10px', borderRadius: '10px', background: T.goldDim, border: `1px solid ${T.goldBorder}`, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span style={{ color: T.goldLight, fontSize: '12px', flex: 1 }}>🎉 Finished! Add your tags while it's fresh?</span>
+          <button onClick={() => { setJustFinished(false); onEditTags() }} style={{ padding: '5px 10px', borderRadius: '8px', border: 'none', background: T.gold, color: '#28121f', fontWeight: 'bold', cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>✎ Add tags</button>
+          <button onClick={() => setJustFinished(false)} style={{ padding: '5px 8px', borderRadius: '8px', border: 'none', background: 'transparent', color: T.muted, cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>Not now</button>
+        </div>
+      )}
+      <button onClick={onEditTags} style={{ marginTop: '10px', padding: '6px 12px', borderRadius: '8px', border: `1px solid ${T.goldBorder}`, background: 'transparent', color: T.goldLight, cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }}>✎ Edit tags</button>
       {!entry && <p style={{ margin: '8px 0 0', color: T.subtle, fontSize: '11px' }}>{STATUS_LABELS.want_to_read}, {STATUS_LABELS.currently_reading} or {STATUS_LABELS.read} — your choice also shows on My TBR.</p>}
     </div>
   )
@@ -374,7 +399,7 @@ function StatusPicker({ entry, onStatus, onFinishedDate }) {
 const sameTitleKey = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 // Every copy you own of one book: tap Edit for a copy's details, ★ to make it the card's cover.
-function CopiesSheet({ group, entry, onStatus, onFinishedDate, onClose, onEditCopy, onMakeCover, onAddFormat }) {
+function CopiesSheet({ group, entry, onStatus, onFinishedDate, onEditTags, onClose, onEditCopy, onMakeCover, onAddFormat }) {
   const multiple = group.copies.length > 1
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
@@ -393,7 +418,7 @@ function CopiesSheet({ group, entry, onStatus, onFinishedDate, onClose, onEditCo
           <p style={{ color: T.subtle, fontSize: '13px', margin: '0 0 16px' }}>
             {multiple ? `You own ${group.copies.length} copies` : 'You own 1 copy'} · {group.formats.map(f => f.label).join(' · ')}
           </p>
-          {group.workId && <StatusPicker entry={entry} onStatus={onStatus} onFinishedDate={onFinishedDate} />}
+          {group.workId && <StatusPicker entry={entry} onStatus={onStatus} onFinishedDate={onFinishedDate} onEditTags={onEditTags} />}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {group.copies.map(copy => (
