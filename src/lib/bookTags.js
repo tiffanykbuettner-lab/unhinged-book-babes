@@ -7,13 +7,13 @@ import { MY_TAG_SOURCE_ID, NO_TAGS_MARKER } from './tagVocabulary'
 
 // unsure = the AI didn't recognise the book and tagged it from its description only
 // edited = you've saved your own version of this book's tags
-export const emptyTags = () => ({ genre: [], trope: [], mood: [], season: [], content_warning: [], spice_level: null, unsure: false, edited: false })
+export const emptyTags = () => ({ genre: [], trope: [], mood: [], season: [], content_warning: [], narration: [], spice_level: null, unsure: false, edited: false })
 
 export async function loadBookTags() {
   const { data, error } = await fetchAll(() => supabase
     .from('work_metadata_claims')
     .select('id, work_id, metadata_key, value, source_id, confidence')
-    .in('metadata_key', ['genre', 'trope', 'mood', 'season', 'content_warning', 'spice_level'])
+    .in('metadata_key', ['genre', 'trope', 'mood', 'season', 'content_warning', 'narration', 'spice_level'])
     .order('id', { ascending: true }))
 
   if (error) return { tagsByWork: new Map(), error }
@@ -25,7 +25,7 @@ export async function loadTagsForWork(workId) {
   const { data, error } = await supabase.from('work_metadata_claims')
     .select('id, work_id, metadata_key, value, source_id, confidence')
     .eq('work_id', workId)
-    .in('metadata_key', ['genre', 'trope', 'mood', 'season', 'content_warning', 'spice_level'])
+    .in('metadata_key', ['genre', 'trope', 'mood', 'season', 'content_warning', 'narration', 'spice_level'])
   if (error) throw new Error(`Couldn't load the tags: ${error.message}`)
   return groupTagRows(data || []).get(workId) || emptyTags()
 }
@@ -54,12 +54,13 @@ export function tagDraft(tags) {
   return {
     genre: [...(tags?.genre || [])], trope: [...(tags?.trope || [])], mood: [...(tags?.mood || [])],
     season: [...(tags?.season || [])], content_warning: [...(tags?.content_warning || [])],
+    narration: [...(tags?.narration || [])],
     spice_level: tags?.spice_level ?? null,
   }
 }
 
 export const draftHasTags = draft =>
-  draft.spice_level != null || ['genre', 'trope', 'mood', 'season', 'content_warning'].some(key => draft[key].length > 0)
+  draft.spice_level != null || ['genre', 'trope', 'mood', 'season', 'content_warning', 'narration'].some(key => draft[key].length > 0)
 
 // Saves your version of one book's tags (or { reset: true } to go back to the AI's).
 export async function saveMyTags(workId, payload) {

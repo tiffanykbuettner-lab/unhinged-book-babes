@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import { fetchAll } from '../lib/fetchAll'
-import { loadBookTags } from '../lib/bookTags'
-import { SPICE_LABELS } from '../lib/tagVocabulary'
+import { loadBookTags, emptyTags } from '../lib/bookTags'
+import { SPICE_LABELS, TAG_VOCABULARY } from '../lib/tagVocabulary'
 import { CHIP_GROUPS, chipId, chipLabel, shortlist, toCandidatePayload, tagSummary } from '../lib/sommelierPicks'
 import BookTagging from '../components/BookTagging'
+import TropeCheck from '../components/TropeCheck'
 
 const panel = {
   background: T.surface,
@@ -39,7 +40,12 @@ const formatLabel = format => {
 }
 
 const preferenceFormat = { physical: 'Physical', kindle: 'Kindle / ebook', audible: 'Audible / audiobook' }
-const ownershipText = { surprise: '', 'owned-first': 'prefers books she already owns', 'unowned-first': 'prefers books she does not own yet' }
+const ownershipText = {
+  surprise: '', 'owned-first': 'prefers books she already owns', 'unowned-first': 'prefers books she does not own yet',
+  'owned-only': 'only books she already owns', 'unowned-only': 'only books she does not own yet',
+}
+const SEARCH_PRICE = 0.01 // web search, per search
+const LOOKUP_CHUNK = 4 // books per audiobook lookup request
 const peppers = level => (level === 0 ? 'Closed door' : '🌶️'.repeat(level))
 
 function field(raw, name) {
@@ -57,6 +63,8 @@ export default function Sommelier() {
   const [notes, setNotes] = useState('')
   const [priorityMode, setPriorityMode] = useState('surprise')
   const [preferredFormat, setPreferredFormat] = useState('any')
+  const [narration, setNarration] = useState([])
+  const [narrator, setNarrator] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [thinking, setThinking] = useState(false)
@@ -89,7 +97,7 @@ export default function Sommelier() {
 
         const [worksResult, entriesResult, copiesResult, editionsResult, preferencesResult, ratedResult] = await Promise.all([
           fetchAll(() => supabase.from('works')
-            .select('id, title, primary_author, series_name, series_position, description, cover_image_url')
+            .select('id, title, primary_author, series_name, series_position, description, cover_image_url, audiobook_status, narrators, audio_checked_at')
             .order('title', { ascending: true }).order('id', { ascending: true })),
           fetchAll(() => supabase.from('tbr_entries')
             .select('id, user_id, work_id, status, priority, user_notes, added_via')
@@ -169,6 +177,9 @@ export default function Sommelier() {
         editions: editionsByWork.get(work.id) || [],
         ownedFormats: [...new Set(ownedEditions.map(edition => formatLabel(edition.format)).filter(Boolean))],
         tags: tagsByWork.get(work.id) || null,
+        audiobookStatus: work.audiobook_status || null,
+        narrators: work.narrators || [],
+        audioChecked: Boolean(work.audio_checked_at),
       }
     })
   }, [works, entries, ownedCopies, editions, tagsByWork])
@@ -217,11 +228,14 @@ export default function Sommelier() {
     setNotice('')
     setPicks([])
 
-    const { candidates, totalMatching } = shortlist(catalog, {
+    const wantsAudio = preferredFormat === 'audible'
+    const audioFilters = { narration: wantsAudio ? narration : [], narrator: wantsAudio ? narrator.trim() : '' }
+    const options = {
       chips, spiceMin, spiceMax, likeWorkId, priorityMode,
       preferredFormat: preferenceFormat[preferredFormat] || null,
-      lovedTropes,
-    })
+      lovedTropes, ...audioFilters,
+    }
+    let { candidates, totalMatching } = shortlist(catalog, options)
 
     if (!candidates.length) {
       setNotice(chips.length || spiceMin > 0 || spiceMax < 5
@@ -237,12 +251,77 @@ export default function Sommelier() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session?.access_token) throw new Error('Please sign in again.')
 
+      // Audiobooks: look up (once, then remembered) whether the top books have an audiobook and who narrates.
+      let lookupCost = 0
+      if (wantsAudio) {
+        const filtering = audioFilters.narration.length || audioFilters.narrator
+        const toCheck = candidates.slice(0, 24)
+          .filter(({ item }) => !item.audioChecked && (filtering || !item.ownedFormats.includes(preferenceFormat.audible)))
+          .map(({ item }) => item.id)
+        if (toCheck.length) {
+          let done = 0
+          setNotice(`🎧 Checking audiobook details for ${toCheck.length} books (first time only)…`)
+          const chunks = []
+          for (let i = 0; i < toCheck.length; i += LOOKUP_CHUNK) chunks.push(toCheck.slice(i, i + LOOKUP_CHUNK))
+          for (let i = 0; i < chunks.length; i += 3) {
+            await Promise.all(chunks.slice(i, i + 3).map(async ids => {
+              const response = await fetch('/api/audio-lookup', {
+                method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${session.access_token}` },
+                body: JSON.stringify({ workIds: ids }),
+              })
+              const body = await response.json().catch(() => ({}))
+              if (!response.ok) throw new Error(body.error || `The audiobook lookup failed (status ${response.status}).`)
+              if (body.usage) lookupCost += (body.usage.input_tokens * PRICE_PER_MILLION.input + body.usage.output_tokens * PRICE_PER_MILLION.output) / 1_000_000
+              lookupCost += (body.searches || 0) * SEARCH_PRICE
+              done += ids.length
+              setNotice(`🎧 Checking audiobook details… ${done} of ${toCheck.length} (first time only)`)
+            }))
+          }
+          // Pull the fresh details in, then choose again.
+          const [{ data: fresh }, { data: claimRows }] = await Promise.all([
+            supabase.from('works').select('id, audiobook_status, narrators, audio_checked_at').in('id', toCheck),
+            supabase.from('work_metadata_claims').select('work_id, value').eq('metadata_key', 'narration').in('work_id', toCheck),
+          ])
+          const freshById = new Map((fresh || []).map(row => [row.id, row]))
+          const narrationById = new Map()
+          for (const row of claimRows || []) narrationById.set(row.work_id, [...(narrationById.get(row.work_id) || []), row.value])
+          setWorks(current => current.map(work => (freshById.has(work.id) ? { ...work, ...freshById.get(work.id) } : work)))
+          setTagsByWork(current => {
+            const next = new Map(current)
+            for (const [workId, values] of narrationById) next.set(workId, { ...(next.get(workId) || emptyTags()), narration: values })
+            return next
+          })
+          const patched = catalog.map(item => {
+            const row = freshById.get(item.id)
+            if (!row) return item
+            const values = narrationById.get(item.id)
+            return {
+              ...item, audiobookStatus: row.audiobook_status, narrators: row.narrators || [], audioChecked: Boolean(row.audio_checked_at),
+              tags: values ? { ...(item.tags || emptyTags()), narration: values } : item.tags,
+            }
+          })
+          ;({ candidates, totalMatching } = shortlist(patched, options))
+        }
+        // If you asked for a narration style or narrator, keep only books we know match (when there are enough).
+        if (filtering) {
+          const sure = candidates.filter(candidate => !candidate.audioUnknown)
+          if (sure.length >= 3) candidates = sure
+        }
+        if (!candidates.length) {
+          setNotice('None of the matching books on your Want to Read list have an audiobook like that (that we know of). Try other narration choices or fewer moods.')
+          return
+        }
+      }
+
       const request = {
         chips: chips.map(chipLabel),
         spice: spiceMin > 0 || spiceMax < 5 ? `${spiceMin} (${SPICE_LABELS[spiceMin]}) to ${spiceMax} (${SPICE_LABELS[spiceMax]}) on a 0-5 scale` : '',
         likeBook: likeBook ? { title: likeBook.title, author: likeBook.primary_author || '', tags: tagSummary(likeBook.tags) } : null,
         ownership: ownershipText[priorityMode] || '',
-        format: preferenceFormat[preferredFormat] ? `prefers ${preferenceFormat[preferredFormat]}` : '',
+        format: preferenceFormat[preferredFormat]
+          ? `${priorityMode === 'owned-only' ? 'must be' : 'wants'} ${preferenceFormat[preferredFormat]}${priorityMode === 'owned-only' ? ' that she owns' : ''}` : '',
+        narration: wantsAudio && audioFilters.narration.length ? audioFilters.narration.join(' or ') : '',
+        narrator: wantsAudio ? audioFilters.narrator : '',
         notes: notes.trim(),
       }
       // Send the 15 loved books most like this request (shared moods/tropes first, then a random mix)
@@ -267,7 +346,7 @@ export default function Sommelier() {
 
       setPicks(body.picks.map(pick => ({ ...candidates[pick.ref], why: pick.why })))
       if (body.usage) {
-        setLastCost((body.usage.input_tokens * PRICE_PER_MILLION.input + body.usage.output_tokens * PRICE_PER_MILLION.output) / 1_000_000)
+        setLastCost(lookupCost + (body.usage.input_tokens * PRICE_PER_MILLION.input + body.usage.output_tokens * PRICE_PER_MILLION.output) / 1_000_000)
       }
       setNotice([
         body.note,
@@ -298,6 +377,7 @@ export default function Sommelier() {
       </header>
 
       <BookTagging onTagged={loadTags} />
+      <TropeCheck onFound={loadTags} />
 
       {error && <div role="alert" style={{ ...panel, borderColor: '#b45353', color: '#ffb4b4', marginBottom: '16px' }}>{error}</div>}
 
@@ -384,18 +464,43 @@ export default function Sommelier() {
               <option value="surprise">Surprise me — mix owned and unowned</option>
               <option value="owned-first">Prefer books I own</option>
               <option value="unowned-first">Prefer books I don't own yet</option>
+              <option value="owned-only">Only books I own</option>
+              <option value="unowned-only">Only books I don't own yet</option>
             </select>
           </div>
           <div>
             <label htmlFor="sommelier-format" style={labelStyle}>Format</label>
             <select id="sommelier-format" value={preferredFormat} onChange={event => setPreferredFormat(event.target.value)} style={selectStyle}>
               <option value="any">Any format</option>
-              <option value="physical">Physical book I own</option>
-              <option value="kindle">Kindle / ebook I own</option>
-              <option value="audible">Audible / audiobook I own</option>
+              <option value="physical">Physical book</option>
+              <option value="kindle">Kindle / ebook</option>
+              <option value="audible">Audiobook 🎧</option>
             </select>
           </div>
         </div>
+
+        {preferredFormat === 'audible' && (
+          <div>
+            <span style={labelStyle}>Narration <span style={{ color: T.muted, fontWeight: 400 }}>(optional)</span></span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+              {TAG_VOCABULARY.narration.map(value => {
+                const on = narration.includes(value)
+                return (
+                  <button key={value} type="button" aria-pressed={on}
+                    onClick={() => setNarration(current => (on ? current.filter(item => item !== value) : [...current, value]))}
+                    style={{ padding: '6px 11px', borderRadius: '999px', cursor: 'pointer', fontSize: '12px', border: `1px solid ${on ? T.gold : T.goldBorder}`, background: on ? T.goldDim : 'transparent', color: on ? T.goldLight : T.muted, fontWeight: on ? 700 : 400 }}>
+                    {value}
+                  </button>
+                )
+              })}
+            </div>
+            <input value={narrator} onChange={event => setNarrator(event.target.value)} placeholder="Narrator name, e.g. Shane East (optional)"
+              aria-label="Narrator name" style={{ ...selectStyle, boxSizing: 'border-box' }} />
+            <p style={{ color: T.subtle, fontSize: '11px', margin: '6px 0 0' }}>
+              Dual = narrators take turns by chapter · Duet = both voice their characters in the same scenes. The first time, I look up audiobook details for your top matches (about 4¢ a book, remembered after).
+            </p>
+          </div>
+        )}
 
         <div>
           <label htmlFor="sommelier-notes" style={labelStyle}>Anything else? <span style={{ color: T.muted, fontWeight: 400 }}>(optional)</span></label>

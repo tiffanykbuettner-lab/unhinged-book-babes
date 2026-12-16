@@ -39,6 +39,7 @@ How to choose:
 - Books she has loved (5 stars) show her taste; favour shared tropes and vibes, and mention a loved title when it genuinely helps.
 - Books marked "lightly tagged" have less reliable tags; prefer well-tagged books unless a lightly tagged one clearly fits.
 - Give variety (avoid three books from the same series unless she asked for it).
+- If she wants an audiobook, only pick books that are listed as having one (or that she owns as an audiobook), and mention the narrators / narration style when it's known.
 
 The "why" for each pick: 1-2 sentences, warm and specific, in plain language, addressed to her ("you").
 Mention the matching vibe/tropes and spice. Do not invent plot details you are unsure of.`
@@ -52,6 +53,8 @@ export function buildUserPrompt({ request, candidates, loved }) {
     request.likeBook ? `Something like: "${request.likeBook.title}"${request.likeBook.author ? ` by ${request.likeBook.author}` : ''}${request.likeBook.tags ? ` (${request.likeBook.tags})` : ''}` : '',
     request.ownership ? `Ownership preference: ${request.ownership}` : '',
     request.format ? `Format preference: ${request.format}` : '',
+    request.narration ? `Audiobook narration wanted: ${request.narration}` : '',
+    request.narrator ? `Narrator wanted: ${request.narrator}` : '',
     request.notes ? `Her notes: ${request.notes}` : '',
   ].filter(Boolean)
 
@@ -63,6 +66,7 @@ export function buildUserPrompt({ request, candidates, loved }) {
       `ref ${index}: "${book.title}"${book.author ? ` by ${book.author}` : ''}${book.series ? ` (${book.series})` : ''}`,
       `  ${book.owned ? `owned${book.ownedFormats?.length ? ` (${book.ownedFormats.join(', ')})` : ''}` : 'not owned yet'}${book.unsure ? ' · lightly tagged' : ''}`,
       `  spice: ${book.spice ?? 'unknown'} · genre: ${list(book.genres) || '—'} · tropes: ${list(book.tropes) || '—'} · mood: ${list([...(book.moods || []), ...(book.seasons || [])]) || '—'}`,
+      book.audio ? `  audiobook: ${book.audio}` : '',
       book.warnings?.length ? `  trigger warnings: ${list(book.warnings)}` : '',
       book.description ? `  about: ${String(book.description).replace(/\s+/g, ' ').slice(0, 280)}` : '',
     ]

@@ -12,6 +12,7 @@ const SECTIONS = [
   { key: 'mood', label: 'Mood' },
   { key: 'season', label: 'Season' },
   { key: 'content_warning', label: 'Trigger warnings', note: 'Shown on the book as a heads-up. Never used to hide it.' },
+  { key: 'narration', label: 'Audiobook narration', note: 'Dual = narrators take turns by chapter · Duet = both voice their characters in the same scenes.' },
 ]
 
 const pill = selected => ({

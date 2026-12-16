@@ -13,7 +13,7 @@ import { createClient } from '@supabase/supabase-js'
 import { requireAllowedReader, sendError } from './_lib/auth.js'
 import { TAG_VOCABULARY, MY_TAG_SOURCE_ID, NO_TAGS_MARKER } from '../src/lib/tagVocabulary.js'
 
-const LIST_KEYS = ['genre', 'trope', 'mood', 'season', 'content_warning']
+const LIST_KEYS = ['genre', 'trope', 'mood', 'season', 'content_warning', 'narration']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Keeps only tags from the fixed list, so typos can't sneak in.
@@ -66,7 +66,8 @@ export default async function handler(req, res) {
       if (partial && !tags[key].length) continue
       // An empty list is saved as a marker, so "no tropes" stays "no tropes"
       // instead of the AI's tropes coming back.
-      const values = tags[key].length ? tags[key] : [NO_TAGS_MARKER]
+      // Narration is optional info (most books have no audiobook details yet), so an empty narration list saves nothing.
+      const values = tags[key].length ? tags[key] : key === 'narration' ? [] : [NO_TAGS_MARKER]
       for (const value of values) rows.push({ ...base, metadata_key: key, value })
     }
     if (!partial || tags.spice_level != null) {
