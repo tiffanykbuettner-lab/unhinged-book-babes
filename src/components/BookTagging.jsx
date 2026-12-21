@@ -105,7 +105,7 @@ export default function BookTagging({ onTagged }) {
         Teach the Sommelier your books
       </h2>
       <p style={{ color: T.muted, fontSize: '13px', lineHeight: 1.6, margin: '0 0 14px' }}>
-        Each book gets genre, tropes, mood, season, spice level and trigger warnings, so recommendations can match what you're craving.
+        Each book gets genre, tropes, mood, reading experience, atmosphere, season, spice level and trigger warnings, so recommendations can match what you're craving.
         TBR books are tagged first. You can stop any time and continue later.
       </p>
 

@@ -4,16 +4,16 @@
 // version replaces the AI's tags for that book everywhere in the app.
 // No AI is called, so this costs nothing.
 //
-// Body: { "workId": "...", "tags": { genre:[], trope:[], mood:[], season:[], content_warning:[], spice_level: 0-5 | null } }
+// Body: { "workId": "...", "tags": { genre:[], trope:[], mood:[], experience:[], atmosphere:[], season:[], content_warning:[], narration:[], spice_level: 0-5 | null } }
 //   or: { "workId": "...", "reset": true }   -> delete your version, go back to the AI's tags
 //   add "partial": true to save only the tag types you filled in (used when adding a book);
 //   the other types are left for the AI.
 
 import { createClient } from '@supabase/supabase-js'
 import { requireAllowedReader, sendError } from './_lib/auth.js'
-import { TAG_VOCABULARY, MY_TAG_SOURCE_ID, NO_TAGS_MARKER } from '../src/lib/tagVocabulary.js'
+import { TAG_VOCABULARY, MY_TAG_SOURCE_ID, NO_TAGS_MARKER, LIST_TAG_KEYS } from '../src/lib/tagVocabulary.js'
 
-const LIST_KEYS = ['genre', 'trope', 'mood', 'season', 'content_warning', 'narration']
+const LIST_KEYS = LIST_TAG_KEYS
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Keeps only tags from the fixed list, so typos can't sneak in.

@@ -9,7 +9,9 @@ import { saveMyTags, tagDraft } from '../lib/bookTags'
 const SECTIONS = [
   { key: 'genre', label: 'Genre' },
   { key: 'trope', label: 'Tropes' },
-  { key: 'mood', label: 'Mood' },
+  { key: 'mood', label: 'Mood', note: 'How does it make you feel?' },
+  { key: 'experience', label: 'Reading experience', note: 'What does reading it feel like?' },
+  { key: 'atmosphere', label: 'Atmosphere', note: 'What world or vibe are you stepping into?' },
   { key: 'season', label: 'Season' },
   { key: 'content_warning', label: 'Trigger warnings', note: 'Shown on the book as a heads-up. Never used to hide it.' },
   { key: 'narration', label: 'Audiobook narration', note: 'Dual = narrators take turns by chapter · Duet = both voice their characters in the same scenes.' },

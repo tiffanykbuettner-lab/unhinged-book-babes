@@ -330,6 +330,8 @@ function ReadingMix({ stats }) {
         <div><h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Formats</h3><Bars items={stats.formats} total={stats.books} /></div>
         <div><h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Genres</h3><Bars items={stats.genres} /></div>
         <div><h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Moods</h3><Bars items={stats.moods} /></div>
+        <div><h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Reading experience</h3><Bars items={stats.experiences} /></div>
+        <div><h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Atmosphere</h3><Bars items={stats.atmospheres} /></div>
         <div>
           <h3 style={{ color: T.tealLight, fontSize: '14px', margin: '0 0 8px' }}>Spice {stats.averageSpice !== null && <span style={{ color: T.muted, fontWeight: 'normal' }}>· average {stats.averageSpice} 🌶️</span>}</h3>
           <Bars items={stats.spiceCounts.map((count, level) => ({ label: `${level} ${'🌶️'.repeat(level) || '(none)'}`, count })).filter(item => item.count)} />

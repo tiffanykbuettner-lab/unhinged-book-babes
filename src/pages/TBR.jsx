@@ -150,7 +150,7 @@ export default function TBR() {
         work.title,
         work.primary_author,
         work.series_name,
-        ...(tags ? [...tags.genre, ...tags.trope, ...tags.mood, ...tags.season] : []),
+        ...(tags ? [...tags.genre, ...tags.trope, ...tags.mood, ...tags.experience, ...tags.atmosphere, ...tags.season] : []),
       ].some(value => value?.toLowerCase().includes(term))) return false
 
       if (ownership === 'owned' && !isOwned) return false
@@ -489,7 +489,7 @@ function BookTagSummary({ tags }) {
   if (!tags) return null
   const chips = [...tags.genre, ...tags.trope]
   const shown = chips.slice(0, 5)
-  const moodSeason = [...tags.mood, ...tags.season]
+  const moodSeason = [...tags.mood, ...tags.experience, ...tags.atmosphere, ...tags.season]
   const chipStyle = { background: 'rgba(190, 153, 88, 0.12)', color: T.goldLight, borderRadius: '6px', padding: '3px 7px', fontSize: '11px' }
 
   return (
