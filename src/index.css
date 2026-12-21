@@ -549,3 +549,40 @@ code {
     padding-right: 16px;
   }
 }
+
+/* ---- Fit the phone screen (no sideways scrolling, no zoom-in when tapping a box) ---- */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden; /* older iPhones */
+  overflow-x: clip;   /* newer browsers: same, without breaking sticky headers */
+}
+#root {
+  max-width: 100%;
+  overflow-x: clip;
+}
+img, svg, video, canvas {
+  max-width: 100%;
+}
+/* Long titles, emails and links wrap instead of pushing the page wider */
+h1, h2, h3, h4, p, li, a, span, div, td, th, label {
+  overflow-wrap: break-word;
+}
+/* Flex and grid children may shrink below their content width */
+input, select, textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* Stops double-tap zoom so taps feel instant */
+a, button, input, select, textarea, label {
+  touch-action: manipulation;
+}
+@media (max-width: 768px) {
+  /* iPhones zoom in on any text box under 16px; 16px keeps the screen still */
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
