@@ -60,6 +60,8 @@ export function yearStats(reads, year, { goal = null, today } = {}) {
     formats: topCounts(list.map(read => read.format || 'unknown'), 6),
     genres: topCounts(tagValues('genre'), 6),
     moods: topCounts(tagValues('mood'), 5),
+    experiences: topCounts(tagValues('experience'), 5),
+    atmospheres: topCounts(tagValues('atmosphere'), 5),
     tropes: topCounts(tagValues('trope'), 5),
     averageSpice: spiced.length ? Math.round((spiced.reduce((sum, read) => sum + read.tags.spice_level, 0) / spiced.length) * 10) / 10 : null,
     spiceCounts: [0, 1, 2, 3, 4, 5].map(level => spiced.filter(read => read.tags.spice_level === level).length),

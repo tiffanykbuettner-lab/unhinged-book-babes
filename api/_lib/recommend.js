@@ -29,12 +29,17 @@ export function pickTool() {
   }
 }
 
-export const SYSTEM_PROMPT = `You are the Book Sommelier in a private reading app for one romance-loving reader.
+export const SYSTEM_PROMPT = `You are the Book Sommelier in a private reading app for one reader who mostly loves romance and dark romance, and also reads sci-fi, LitRPG, fantasy, thrillers and mysteries.
+Think like a book-loving friend who understands her taste, not a database matching a checklist.
 Choose 3-5 books from HER candidate list that best match what she asked for right now, best first.
 Always answer by calling the recommend_books tool exactly once. Never suggest books that are not in the list.
 
 How to choose:
 - Her request (moods, seasons, tropes, spice range, notes, "something like") matters most.
+- Judge the overall reading experience. A book that hits ALL of her picks beats one that hits only one. Related vibes count too: "funny + action-packed" is well served by a chaotic, action-packed, funny book even if she didn't pick "chaotic". Each candidate's "close to" shows picks it matches only through a related vibe.
+- Vibe comes in three parts: mood (how it makes her feel), reading experience (what reading it feels like) and atmosphere (the world it pulls her into). Use all three when you explain a pick.
+- "wonder / awe" means the books that make her sit back after a chapter and think "I love reading". Treat it as special.
+- If she asked for "no romance", never pick a romance.
 - If she gave notes such as "no cheating" or "nothing too dark", respect them using each book's trigger warnings and tags.
 - Books she has loved (5 stars) show her taste; favour shared tropes and vibes, and mention a loved title when it genuinely helps.
 - Books marked "lightly tagged" have less reliable tags; prefer well-tagged books unless a lightly tagged one clearly fits.
@@ -65,7 +70,9 @@ export function buildUserPrompt({ request, candidates, loved }) {
     const parts = [
       `ref ${index}: "${book.title}"${book.author ? ` by ${book.author}` : ''}${book.series ? ` (${book.series})` : ''}`,
       `  ${book.owned ? `owned${book.ownedFormats?.length ? ` (${book.ownedFormats.join(', ')})` : ''}` : 'not owned yet'}${book.unsure ? ' · lightly tagged' : ''}`,
-      `  spice: ${book.spice ?? 'unknown'} · genre: ${list(book.genres) || '—'} · tropes: ${list(book.tropes) || '—'} · mood: ${list([...(book.moods || []), ...(book.seasons || [])]) || '—'}`,
+      `  spice: ${book.spice ?? 'unknown'} · genre: ${list(book.genres) || '—'} · tropes: ${list(book.tropes) || '—'}`,
+      `  mood: ${list(book.moods) || '—'} · experience: ${list(book.experiences) || '—'} · atmosphere: ${list(book.atmospheres) || '—'}${book.seasons?.length ? ` · season: ${list(book.seasons)}` : ''}`,
+      book.closeTo?.length ? `  close to (related vibe, not exact): ${list(book.closeTo)}` : '',
       book.audio ? `  audiobook: ${book.audio}` : '',
       book.warnings?.length ? `  trigger warnings: ${list(book.warnings)}` : '',
       book.description ? `  about: ${String(book.description).replace(/\s+/g, ' ').slice(0, 280)}` : '',

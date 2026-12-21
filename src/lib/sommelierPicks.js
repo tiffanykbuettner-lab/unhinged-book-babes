@@ -1,12 +1,12 @@
 // Narrows your Want-to-Read list down to the best ~40 candidates for what
 // you asked for, before the AI makes the final picks. Runs in the browser.
 
-import { TAG_VOCABULARY } from './tagVocabulary'
+import { TAG_VOCABULARY, VIBE_SECTIONS, ROMANCE_GENRES } from './tagVocabulary'
 
 // The chips shown on the Sommelier screen, grouped.
 export const CHIP_GROUPS = [
   { key: 'season', title: 'Season', values: TAG_VOCABULARY.season },
-  { key: 'mood', title: 'Vibe', values: TAG_VOCABULARY.mood },
+  ...VIBE_SECTIONS.map(section => ({ key: section.key, title: section.title, question: section.question, values: TAG_VOCABULARY[section.key] })),
   { key: 'genre', title: 'Genre', values: TAG_VOCABULARY.genre },
   {
     key: 'trope',
@@ -41,9 +41,95 @@ function bookMatchesChip(tags, id) {
 
 const overlap = (a = [], b = []) => a.filter(value => b.includes(value)).length
 
+// Vibes that go well together. A book with a related vibe gets partial credit,
+// so "funny + action-packed" still finds a book tagged "chaotic + action-packed".
+const COMPANION_LIST = {
+  'funny / banter': ['chaotic', 'absurd', 'whimsical', 'heartwarming'],
+  'action-packed': ['fast-paced', 'high-stakes', 'intense', 'adventurous', 'epic', 'chaotic'],
+  'fast-paced': ['suspenseful', 'twisty', 'high-stakes'],
+  dark: ['gritty', 'intense', 'eerie / creepy', 'angsty', 'emotionally devastating'],
+  cozy: ['heartwarming', 'whimsical', 'hopeful'],
+  angsty: ['emotionally devastating', 'slow burn'],
+  swoony: ['slow burn', 'heartwarming'],
+  hopeful: ['heartwarming', 'wonder / awe'],
+  'wonder / awe': ['epic', 'immersive', 'mind-bending', 'thought-provoking', 'adventurous'],
+  intense: ['high-stakes', 'suspenseful'],
+  'high-stakes': ['epic', 'suspenseful'],
+  suspenseful: ['twisty', 'eerie / creepy'],
+  twisty: ['mind-bending'],
+  immersive: ['epic', 'atmospheric'],
+  'mind-bending': ['surreal', 'thought-provoking'],
+  'emotionally devastating': ['thought-provoking'],
+  'slow burn': ['atmospheric'],
+  gritty: ['dystopian', 'intense'],
+  whimsical: ['absurd'],
+  atmospheric: ['eerie / creepy', 'dark academia'],
+  chaotic: ['absurd'],
+  adventurous: ['epic'],
+  dystopian: ['high-stakes'],
+  surreal: ['whimsical', 'eerie / creepy'],
+  'dark academia': ['twisty'],
+  // Related genres
+  'science fiction': ['space opera', 'dystopian / post-apocalyptic', 'LitRPG / progression fantasy'],
+  'space opera': ['science fiction'],
+  fantasy: ['LitRPG / progression fantasy', 'romantasy'],
+  thriller: ['psychological thriller', 'crime', 'mystery / whodunit'],
+  'psychological thriller': ['thriller', 'mystery / whodunit'],
+  'mystery / whodunit': ['crime', 'thriller'],
+  crime: ['thriller', 'mystery / whodunit'],
+  horror: ['eerie / creepy'],
+}
+// Both directions: if A goes with B, B goes with A.
+const COMPANIONS = new Map()
+for (const [value, related] of Object.entries(COMPANION_LIST)) {
+  for (const other of related) {
+    for (const [a, b] of [[value, other], [other, value]]) {
+      if (!COMPANIONS.has(a)) COMPANIONS.set(a, new Set())
+      COMPANIONS.get(a).add(b)
+    }
+  }
+}
+const VIBE_KEYS = VIBE_SECTIONS.map(section => section.key)
+const NO_ROMANCE_CHIP = 'genre:no romance'
+
+// Every vibe and genre a book has, for partial matches.
+function bookFeel(tags) {
+  return new Set([...VIBE_KEYS.flatMap(key => tags?.[key] || []), ...(tags?.genre || [])])
+}
+
+// Is a book close to a chip without matching it exactly? (vibes and genres only)
+function nearChip(feel, id) {
+  const key = id.slice(0, id.indexOf(':'))
+  if (!VIBE_KEYS.includes(key) && key !== 'genre') return false
+  const related = COMPANIONS.get(chipLabel(id))
+  return Boolean(related && [...related].some(value => feel.has(value)))
+}
+
+export function isRomance(tags) {
+  return Boolean(tags?.genre?.some(genre => ROMANCE_GENRES.includes(genre)))
+}
+
+// How well one book fits the chips: exact matches count fully, related vibes count half,
+// and matching ALL of your picks earns a bonus. Returns null if it doesn't fit at all.
+export function chipFit(tags, chips) {
+  const wanted = chips.filter(id => id !== NO_ROMANCE_CHIP)
+  if (chips.includes(NO_ROMANCE_CHIP) && isRomance(tags)) return null
+  const noRomanceBonus = chips.includes(NO_ROMANCE_CHIP) && tags?.genre?.includes('no romance') ? 2 : 0
+  if (!wanted.length) return { score: noRomanceBonus, matched: [], near: [] }
+  const feel = bookFeel(tags)
+  const matched = wanted.filter(id => bookMatchesChip(tags, id))
+  const near = wanted.filter(id => !matched.includes(id) && nearChip(feel, id))
+  const credit = matched.length + near.length * 0.5
+  if (credit < 1) return null
+  const coverage = credit / wanted.length
+  let score = matched.length * 3 + near.length * 1.25 + coverage * coverage * 6 + noRomanceBonus
+  if (wanted.length > 1 && matched.length === wanted.length) score += 2 // every single pick matched
+  return { score, matched, near }
+}
+
 export function tagSummary(tags) {
   if (!tags) return ''
-  return [...tags.genre, ...tags.trope.slice(0, 4), ...tags.mood.slice(0, 2)].join(', ')
+  return [...tags.genre, ...tags.trope.slice(0, 4), ...tags.mood.slice(0, 2), ...(tags.experience || []).slice(0, 2), ...(tags.atmosphere || []).slice(0, 1)].join(', ')
 }
 
 const AUDIO_LABEL = 'Audible / audiobook'
@@ -100,14 +186,15 @@ export function shortlist(catalog, options, limit = 40) {
     // Spice range: books with a known spice outside the range are left out.
     if (spice != null && (spice < spiceMin || spice > spiceMax)) continue
 
-    const matchedChips = chips.filter(id => bookMatchesChip(tags, id))
-    if (chips.length && !matchedChips.length) continue
+    const fit = chipFit(tags, chips)
+    if (!fit) continue
+    const matchedChips = fit.matched
 
-    let score = matchedChips.length * 3
+    let score = fit.score
     if (likeBook?.tags && tags) {
       score += overlap(tags.trope, likeBook.tags.trope) * 2
       score += overlap(tags.genre, likeBook.tags.genre) * 1.5
-      score += overlap(tags.mood, likeBook.tags.mood)
+      for (const key of VIBE_KEYS) score += overlap(tags[key], likeBook.tags[key])
     }
     for (const trope of tags?.trope || []) score += Math.min(lovedTropes.get(trope) || 0, 3) * 0.3
     score += Number(item.entry?.priority || 0)
@@ -121,7 +208,7 @@ export function shortlist(catalog, options, limit = 40) {
     else if (tags.unsure) score -= 1.5 // lightly tagged
     score += Math.random() * 0.75 // a little variety between runs
 
-    scored.push({ item, score, matchedChips, audioUnknown: audio === null })
+    scored.push({ item, score, matchedChips, nearChips: fit.near, audioUnknown: audio === null })
   }
 
   scored.sort((a, b) => b.score - a.score)
@@ -140,7 +227,7 @@ export function audioSummary(item) {
 }
 
 // Shapes one candidate for the server (small and tag-focused).
-export function toCandidatePayload({ item }) {
+export function toCandidatePayload({ item, nearChips = [] }) {
   const tags = item.tags
   return {
     title: item.title,
@@ -153,6 +240,9 @@ export function toCandidatePayload({ item }) {
     genres: tags?.genre || [],
     tropes: tags?.trope || [],
     moods: tags?.mood || [],
+    experiences: tags?.experience || [],
+    atmospheres: tags?.atmosphere || [],
+    closeTo: nearChips.map(chipLabel),
     seasons: tags?.season || [],
     warnings: tags?.content_warning || [],
     unsure: Boolean(!tags || tags.unsure),

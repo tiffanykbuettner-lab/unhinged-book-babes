@@ -6,7 +6,7 @@ import { loadBookTags, emptyTags } from '../lib/bookTags'
 import { SPICE_LABELS, TAG_VOCABULARY } from '../lib/tagVocabulary'
 import { CHIP_GROUPS, chipId, chipLabel, shortlist, toCandidatePayload, tagSummary } from '../lib/sommelierPicks'
 import BookTagging from '../components/BookTagging'
-import TropeCheck from '../components/TropeCheck'
+import RecheckTags from '../components/RecheckTags'
 
 const panel = {
   background: T.surface,
@@ -329,7 +329,7 @@ export default function Sommelier() {
       const loved = lovedBooks
         .filter(book => book.tags && !book.tags.unsure)
         .map(book => {
-          const bookTags = [...book.tags.genre, ...book.tags.trope, ...book.tags.mood, ...book.tags.season]
+          const bookTags = [...book.tags.genre, ...book.tags.trope, ...book.tags.mood, ...book.tags.experience, ...book.tags.atmosphere, ...book.tags.season]
           return { book, score: bookTags.filter(tag => chipValues.includes(tag)).length + Math.random() * 0.5 }
         })
         .sort((a, b) => b.score - a.score)
@@ -377,7 +377,7 @@ export default function Sommelier() {
       </header>
 
       <BookTagging onTagged={loadTags} />
-      <TropeCheck onFound={loadTags} />
+      <RecheckTags onUpdated={loadTags} />
 
       {error && <div role="alert" style={{ ...panel, borderColor: '#b45353', color: '#ffb4b4', marginBottom: '16px' }}>{error}</div>}
 
@@ -389,7 +389,9 @@ export default function Sommelier() {
             const values = group.key === 'trope' && !showAllTropes ? group.values.slice(0, 14) : group.values
             return (
               <div key={group.key} style={{ marginBottom: '10px' }}>
-                <div style={{ color: T.subtle, fontSize: '11px', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '6px' }}>{group.title}</div>
+                <div style={{ color: T.subtle, fontSize: '11px', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '6px' }}>
+                  {group.title}{group.question && <span style={{ textTransform: 'none', letterSpacing: 0, color: T.muted, marginLeft: '6px' }}>· {group.question}</span>}
+                </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {values.map(value => {
                     const id = chipId(group.key, value)
