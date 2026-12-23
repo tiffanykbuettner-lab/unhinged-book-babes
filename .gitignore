@@ -32,3 +32,6 @@ dist-ssr
 
 # Local checkpoint snapshots
 *-checkpoint-*/
+
+# Local cover backups
+cover-backups-*/

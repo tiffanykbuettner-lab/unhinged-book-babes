@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
 import Avatar from '../components/Avatar'
 import AvatarPicker from '../components/AvatarPicker'
+import ShrinkPhotos from '../components/ShrinkPhotos'
 
 export default function Profile() {
   const [profile, setProfile] = useState(null)
@@ -151,6 +152,7 @@ export default function Profile() {
       </div>
 
       <div style={{ width: '100%', maxWidth: '960px', boxSizing: 'border-box', padding: '0 20px', margin: '-24px auto 0' }}>
+        {profile?.role === 'admin' && <ShrinkPhotos />}
         <div style={{ background: T.card, borderRadius: '16px', padding: '14px 20px', marginBottom: '10px', border: `1px solid ${T.goldBorder}`, boxShadow: '0 4px 20px rgba(0,0,0,0.3)', textAlign: 'center' }}>
           <p style={{ margin: '0 0 4px', fontSize: '42px', fontWeight: 'bold', color: T.goldLight }}>{stats.total}</p>
           <p style={{ margin: 0, fontSize: '14px', color: T.goldLight, fontWeight: 'bold' }}>Total Books in Library</p>
