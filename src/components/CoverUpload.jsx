@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
+import { shrinkImage, UPLOAD_CACHE } from '../lib/shrinkImage'
 
 export default function CoverUpload({ onUploaded, currentUrl }) {
   const fileRef = useRef(null)
@@ -8,14 +9,15 @@ export default function CoverUpload({ onUploaded, currentUrl }) {
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState(currentUrl || null)
 
-  async function handleFile(file) {
-    if (!file) return
+  async function handleFile(original) {
+    if (!original) return
     setUploading(true)
+    const file = await shrinkImage(original) // ~100 KB instead of a 2-6 MB phone photo
     const ext = file.name.split('.').pop()
     const filename = `cover_${Date.now()}.${ext}`
-    const { data, error } = await supabase.storage
+    const { error } = await supabase.storage
       .from('covers')
-      .upload(filename, file, { contentType: file.type, upsert: true })
+      .upload(filename, file, { contentType: file.type, upsert: true, cacheControl: UPLOAD_CACHE })
 
     if (error) {
       alert('Upload failed: ' + error.message)

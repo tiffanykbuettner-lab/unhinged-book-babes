@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { T } from '../lib/theme'
+import { shrinkImage, AVATAR, UPLOAD_CACHE } from '../lib/shrinkImage'
 
 const EMOJIS = [
   '📚', '💀', '🌙', '⭐', '🔮', '🌊', '🦋', '🌸',
@@ -15,12 +16,13 @@ export default function AvatarPicker({ currentAvatar, onSaved, onClose }) {
   const [selected, setSelected] = useState(currentAvatar || null)
 
   async function handlePhoto(e) {
-    const file = e.target.files[0]
-    if (!file) return
+    const original = e.target.files[0]
+    if (!original) return
     setUploading(true)
+    const file = await shrinkImage(original, AVATAR)
     const ext = file.name.split('.').pop()
     const filename = `avatar_${Date.now()}.${ext}`
-    const { error } = await supabase.storage.from('covers').upload(filename, file, { contentType: file.type, upsert: true })
+    const { error } = await supabase.storage.from('covers').upload(filename, file, { contentType: file.type, upsert: true, cacheControl: UPLOAD_CACHE })
     if (error) { alert('Upload failed: ' + error.message); setUploading(false); return }
     const { data: { publicUrl } } = supabase.storage.from('covers').getPublicUrl(filename)
     setSelected(publicUrl)
