@@ -155,6 +155,16 @@ export default function Tracker() {
     } catch (err) { alert(err.message) }
   }
 
+  // Old "currently reading" books (no start date, or started 4+ months ago): move them back to your TBR
+  async function tidyOld(items, status) {
+    try {
+      const ids = items.map(item => item.entry.id)
+      const { error: saveError } = await supabase.from('tbr_entries').update({ status }).in('id', ids)
+      if (saveError) throw saveError
+      setEntries(current => current.map(entry => (ids.includes(entry.id) ? { ...entry, status } : entry)))
+    } catch (err) { alert(err.message) }
+  }
+
   async function pauseBook({ entry }) {
     try {
       const saved = await setReadingStatus({ userId: user.id, workId: entry.work_id, status: 'paused_dnf', existing: entry })
@@ -209,7 +219,7 @@ export default function Tracker() {
           </div>
         )}
 
-        <CurrentlyReading items={reading} onFinish={finishBook} onPause={pauseBook} onStart={() => setStarting(true)} />
+        <CurrentlyReading items={reading} onFinish={finishBook} onPause={pauseBook} onStart={() => setStarting(true)} onTidy={tidyOld} />
 
         {duplicates.length > 0 && (
           <PossibleDuplicates pairs={duplicates} onMerge={(pair, keep) => setSameAs({ book: keep === pair.a ? pair.b : pair.a, preset: keep })} onNotDuplicate={notDuplicate} />
@@ -541,14 +551,24 @@ function SpineDetail({ read, onClose, onDate, onFormat, onUnread, onEditTags, on
 
 const smallButton = { padding: '6px 11px', borderRadius: '8px', border: `1px solid ${T.tealBorder}`, background: 'transparent', color: T.tealLight, cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }
 
-function CurrentlyReading({ items, onFinish, onPause, onStart }) {
+// Started in the last 4 months = really reading now; the rest are old "currently reading" leftovers.
+const STALE_DAYS = 120
+function isStale(entry) {
+  if (!entry.started_at) return true
+  return (Date.now() - new Date(entry.started_at).getTime()) / 86400000 > STALE_DAYS
+}
+
+function CurrentlyReading({ items: all, onFinish, onPause, onStart, onTidy }) {
+  const items = all.filter(item => !isStale(item.entry))
+  const stale = all.filter(item => isStale(item.entry))
+  const [showStale, setShowStale] = useState(false)
   return (
     <section style={card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: items.length ? '12px' : 0 }}>
         <h2 style={{ ...h2, margin: 0, flex: 1 }}>📖 Currently reading</h2>
         <button onClick={onStart} style={smallButton}>＋ Start a book</button>
       </div>
-      {!items.length && <p style={{ color: T.subtle, fontSize: '13px', margin: '8px 0 0' }}>Nothing in progress. Tap “Start a book” when you begin one, including Kindle Unlimited and library reads.</p>}
+      {!items.length && !stale.length && <p style={{ color: T.subtle, fontSize: '13px', margin: '8px 0 0' }}>Nothing in progress. Tap “Start a book” when you begin one, including Kindle Unlimited and library reads.</p>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {items.map(item => (
           <div key={item.entry.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', background: T.card, borderRadius: '12px', padding: '10px', flexWrap: 'wrap' }}>
@@ -569,6 +589,31 @@ function CurrentlyReading({ items, onFinish, onPause, onStart }) {
           </div>
         ))}
       </div>
+      {stale.length > 0 && (
+        <div style={{ marginTop: '12px', borderTop: `1px solid ${T.goldBorder}`, paddingTop: '10px' }}>
+          <button onClick={() => setShowStale(value => !value)} aria-expanded={showStale} style={{ background: 'none', border: 'none', padding: 0, color: T.muted, cursor: 'pointer', fontSize: '13px', fontFamily: 'Georgia, serif', textAlign: 'left' }}>
+            🧹 {stale.length} older books still marked “in progress” (mostly from Goodreads) {showStale ? '▴' : '▾'}
+          </button>
+          {showStale && (
+            <div style={{ marginTop: '8px' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                <button onClick={() => { if (window.confirm(`Move all ${stale.length} back to Want to read?`)) onTidy(stale, 'want_to_read') }} style={smallButton}>Move all back to Want to read</button>
+                <button onClick={() => { if (window.confirm(`Mark all ${stale.length} as DNF / paused?`)) onTidy(stale, 'paused_dnf') }} style={{ ...smallButton, color: T.muted, borderColor: T.goldBorder }}>Mark all DNF / paused</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {stale.map(item => (
+                  <div key={item.entry.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '6px 8px', background: T.card, borderRadius: '8px' }}>
+                    <span style={{ flex: 1, minWidth: '150px', color: T.white, fontSize: '13px' }}>{item.work.title || 'Untitled'} <span style={{ color: T.muted, fontSize: '11px' }}>{item.work.primary_author}</span></span>
+                    <button onClick={() => onTidy([item], 'want_to_read')} style={{ ...smallButton, padding: '4px 8px', fontSize: '11px' }}>🔖 TBR</button>
+                    <button onClick={() => onTidy([item], 'read')} title="Goes to 'Read, date not set' so you can add the date" style={{ ...smallButton, padding: '4px 8px', fontSize: '11px' }}>✓ Read</button>
+                    <button onClick={() => onTidy([item], 'paused_dnf')} style={{ ...smallButton, padding: '4px 8px', fontSize: '11px', color: T.muted, borderColor: T.goldBorder }}>⏸ DNF</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
