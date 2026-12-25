@@ -16,7 +16,28 @@ const field = { width: '100%', boxSizing: 'border-box', padding: '11px 12px', bo
 const pill = on => ({ padding: '7px 11px', borderRadius: '999px', fontSize: '12px', cursor: 'pointer', fontFamily: 'Georgia, serif', border: `1px solid ${on ? T.gold : T.goldBorder}`, background: on ? T.gold : 'transparent', color: on ? '#28121f' : T.muted, fontWeight: on ? 700 : 400 })
 const norm = value => String(value || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
 
+async function searchOpenLibrary(term) {
+  try {
+    const response = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(term)}&fields=key,title,author_name,first_publish_year,publisher,isbn,cover_i&limit=12`)
+    if (!response.ok) return []
+    const data = await response.json()
+    return (data.docs || []).map(book => ({
+      key: book.key, title: book.title, author: (book.author_name || [])[0] || '', isbn: (book.isbn || [])[0] || null,
+      cover: book.cover_i ? `https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg` : null,
+      description: null, publisher: (book.publisher || [])[0] || null, year: book.first_publish_year || null,
+    })).filter(book => book.title)
+  } catch {
+    return []
+  }
+}
+
+// Google Books first; Open Library if Google has nothing (or is busy)
 async function searchOnline(term) {
+  const google = await searchGoogle(term)
+  return google.length ? google : searchOpenLibrary(term)
+}
+
+async function searchGoogle(term) {
   try {
     const response = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(term)}&maxResults=12&printType=books`)
     if (!response.ok) return []
@@ -41,6 +62,7 @@ export default function StartBook({ onClose, onStarted }) {
   const [mine, setMine] = useState([])
   const [online, setOnline] = useState([])
   const [searching, setSearching] = useState(false)
+  const [searched, setSearched] = useState('')
   const [chosen, setChosen] = useState(null)
   const [via, setVia] = useState('kindle_unlimited')
   const [format, setFormat] = useState('ebook')
@@ -76,10 +98,11 @@ export default function StartBook({ onClose, onStarted }) {
   function onType(value) {
     setQuery(value)
     clearTimeout(timer.current)
-    if (norm(value).length < 3) { setOnline([]); return }
+    if (norm(value).length < 3) { setOnline([]); setSearched(''); return }
     timer.current = setTimeout(async () => {
       setSearching(true)
       setOnline(await searchOnline(value))
+      setSearched(value)
       setSearching(false)
     }, 500)
   }
@@ -178,6 +201,9 @@ export default function StartBook({ onClose, onStarted }) {
                   ))}
                 </div>
               </>
+            )}
+            {!searching && searched && norm(searched) === q && !online.length && (
+              <p style={{ color: T.subtle, fontSize: '12px', margin: '12px 0 0' }}>Nothing found online for that. Try fewer words, or just the title.</p>
             )}
             {q.length < 2 && <p style={{ color: T.subtle, fontSize: '12px', margin: '12px 0 0' }}>Your own books show first, then books found online.</p>}
           </>
