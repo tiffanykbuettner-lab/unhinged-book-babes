@@ -162,12 +162,15 @@ export function shortlist(catalog, options, limit = 40) {
   const { chips = [], spiceMin = 0, spiceMax = 5, likeWorkId = null, priorityMode = 'surprise', preferredFormat = null, lovedTropes = new Map(),
     narration = [], narrator = '' } = options
   const wantsAudio = preferredFormat === AUDIO_LABEL
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const spiceLimited = spiceMin > 0 || spiceMax < 5
   const likeBook = likeWorkId ? catalog.find(item => item.id === likeWorkId) : null
 
   const scored = []
   for (const item of catalog) {
     if (item.entry?.status !== 'want_to_read') continue
+    if (item.entry?.snoozed_until && item.entry.snoozed_until > today) continue // "not feeling it" for now
     if (likeBook && item.id === likeBook.id) continue
     if (priorityMode === 'owned-only' && !item.isOwned) continue
     if (priorityMode === 'unowned-only' && item.isOwned) continue

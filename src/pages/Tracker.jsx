@@ -4,7 +4,10 @@ import { T } from '../lib/theme'
 import { fetchAll } from '../lib/fetchAll'
 import { loadBookTags, emptyTags } from '../lib/bookTags'
 import TagEditor from '../components/TagEditor'
-import { ENTRY_FIELDS, setFinishedDate, setReadingStatus, todayISO, READING_STATUSES } from '../lib/readingStatus'
+import StartBook from '../components/StartBook'
+import SameBookAs from '../components/SameBookAs'
+import { ENTRY_FIELDS, setFinishedDate, setReadingStatus, todayISO, READING_STATUSES, READ_VIA_LABELS } from '../lib/readingStatus'
+import { findLikelyDuplicates, betterOfPair, loadNotDuplicates, markNotDuplicate, removeFromLists } from '../lib/bookActions'
 import { MONTHS, shelvesForYear, yearStats, yearsWithReads, streaks, badges } from '../lib/readingStats'
 
 // Spines get a colour from the title, so a book always looks the same on the shelf.
@@ -38,6 +41,11 @@ export default function Tracker() {
   const [openRead, setOpenRead] = useState(null)
   const [editingGoal, setEditingGoal] = useState(false)
   const [tagEditing, setTagEditing] = useState(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [starting, setStarting] = useState(false)
+  const [sameAs, setSameAs] = useState(null) // { book, preset }
+  const [notDuplicates, setNotDuplicates] = useState(new Set())
+  const [finishedNote, setFinishedNote] = useState(null)
 
   useEffect(() => {
     async function load() {
@@ -45,7 +53,7 @@ export default function Tracker() {
         const { data: { user: signedIn } } = await supabase.auth.getUser()
         setUser(signedIn)
         const [entryResult, workResult, editionResult, goalResult] = await Promise.all([
-          fetchAll(() => supabase.from('tbr_entries').select(ENTRY_FIELDS).eq('user_id', signedIn.id).eq('status', 'read').order('id', { ascending: true })),
+          fetchAll(() => supabase.from('tbr_entries').select(ENTRY_FIELDS).eq('user_id', signedIn.id).order('id', { ascending: true })),
           fetchAll(() => supabase.from('works').select('id, title, primary_author, series_name, series_position, page_count, cover_image_url').order('id', { ascending: true })),
           fetchAll(() => supabase.from('book_editions').select('id, work_id, cover_image_url').not('cover_image_url', 'is', null).order('id', { ascending: true })),
           supabase.from('reading_goals').select('year, goal').eq('user_id', signedIn.id),
@@ -57,8 +65,9 @@ export default function Tracker() {
         for (const edition of editionResult.data || []) if (!coverMap.has(edition.work_id)) coverMap.set(edition.work_id, edition.cover_image_url)
         setCovers(coverMap)
         setGoals(Object.fromEntries((goalResult.data || []).map(row => [row.year, row.goal])))
-        const { tagsByWork: tags } = await loadBookTags()
+        const [{ tagsByWork: tags }, skip] = await Promise.all([loadBookTags(), loadNotDuplicates()])
         setTagsByWork(tags)
+        setNotDuplicates(skip)
       } catch (err) {
         setError(err?.message || 'Could not load your reading history.')
       } finally {
@@ -66,9 +75,17 @@ export default function Tracker() {
       }
     }
     load()
+  }, [reloadKey])
+
+  // "Start a book" from the More menu: refresh
+  useEffect(() => {
+    const refresh = () => setReloadKey(key => key + 1)
+    window.addEventListener('bookcellar:reading-changed', refresh)
+    return () => window.removeEventListener('bookcellar:reading-changed', refresh)
   }, [])
 
-  const reads = useMemo(() => entries.filter(entry => entry.finished_at).map(entry => {
+  const readEntries = useMemo(() => entries.filter(entry => entry.status === 'read'), [entries])
+  const reads = useMemo(() => readEntries.filter(entry => entry.finished_at).map(entry => {
     const work = works.get(entry.work_id) || {}
     return {
       entryId: entry.id, workId: entry.work_id, title: work.title || 'Untitled', author: work.primary_author || '',
@@ -76,9 +93,19 @@ export default function Tracker() {
       finishedAt: entry.finished_at, format: entry.read_format || null,
       cover: covers.get(entry.work_id) || work.cover_image_url || null, tags: tagsByWork.get(entry.work_id) || null,
     }
-  }), [entries, works, covers, tagsByWork])
-  const undated = useMemo(() => entries.filter(entry => !entry.finished_at).map(entry => ({ entry, work: works.get(entry.work_id) || {} }))
-    .sort((a, b) => (a.work.title || '').localeCompare(b.work.title || '')), [entries, works])
+  }), [readEntries, works, covers, tagsByWork])
+  const reading = useMemo(() => entries.filter(entry => entry.status === 'currently_reading').map(entry => {
+    const work = works.get(entry.work_id) || {}
+    return { entry, work, cover: covers.get(entry.work_id) || work.cover_image_url || null }
+  }).sort((a, b) => String(b.entry.started_at || '').localeCompare(String(a.entry.started_at || ''))), [entries, works, covers])
+  // Every book on your lists, for "Same book as…"
+  const myBooks = useMemo(() => entries.map(entry => {
+    const work = works.get(entry.work_id) || {}
+    return { workId: entry.work_id, title: work.title || 'Untitled', author: work.primary_author || '', status: entry.status, finishedAt: entry.finished_at }
+  }).sort((a, b) => a.title.localeCompare(b.title)), [entries, works])
+  const duplicates = useMemo(() => findLikelyDuplicates(reads, notDuplicates), [reads, notDuplicates])
+  const undated = useMemo(() => readEntries.filter(entry => !entry.finished_at).map(entry => ({ entry, work: works.get(entry.work_id) || {} }))
+    .sort((a, b) => (a.work.title || '').localeCompare(b.work.title || '')), [readEntries, works])
 
   const years = useMemo(() => yearsWithReads(reads, thisYear), [reads, thisYear])
   const shelves = useMemo(() => shelvesForYear(reads, year), [reads, year])
@@ -113,9 +140,51 @@ export default function Tracker() {
   async function moveOffShelf(read, status) {
     try {
       const existing = entries.find(entry => entry.id === read.entryId)
-      await setReadingStatus({ userId: user.id, workId: read.workId, status, existing })
+      const saved = await setReadingStatus({ userId: user.id, workId: read.workId, status, existing })
+      setEntries(current => current.map(entry => (entry.id === saved.id ? saved : entry)))
+      setOpenRead(null)
+    } catch (err) { alert(err.message) }
+  }
+
+  async function finishBook({ entry, work }) {
+    try {
+      const saved = await setReadingStatus({ userId: user.id, workId: entry.work_id, status: 'read', existing: entry, readFormat: entry.read_format })
+      setEntries(current => current.map(item => (item.id === saved.id ? saved : item)))
+      setYear(Number(saved.finished_at.slice(0, 4)))
+      setFinishedNote({ workId: entry.work_id, title: work.title || 'This book', author: work.primary_author || '' })
+    } catch (err) { alert(err.message) }
+  }
+
+  // Old "currently reading" books (no start date, or started 4+ months ago): move them back to your TBR
+  async function tidyOld(items, status) {
+    try {
+      const ids = items.map(item => item.entry.id)
+      const { error: saveError } = await supabase.from('tbr_entries').update({ status }).in('id', ids)
+      if (saveError) throw saveError
+      setEntries(current => current.map(entry => (ids.includes(entry.id) ? { ...entry, status } : entry)))
+    } catch (err) { alert(err.message) }
+  }
+
+  async function pauseBook({ entry }) {
+    try {
+      const saved = await setReadingStatus({ userId: user.id, workId: entry.work_id, status: 'paused_dnf', existing: entry })
+      setEntries(current => current.map(item => (item.id === saved.id ? saved : item)))
+    } catch (err) { alert(err.message) }
+  }
+
+  async function removeRead(read) {
+    if (!window.confirm(`Remove "${read.title}" from your reading history and lists? Your Library copies stay.`)) return
+    try {
+      await removeFromLists(read.entryId)
       setEntries(current => current.filter(entry => entry.id !== read.entryId))
       setOpenRead(null)
+    } catch (err) { alert(err.message) }
+  }
+
+  async function notDuplicate(pair) {
+    try {
+      await markNotDuplicate(pair.a.workId, pair.b.workId)
+      setNotDuplicates(current => new Set(current).add(pair.key))
     } catch (err) { alert(err.message) }
   }
 
@@ -129,6 +198,9 @@ export default function Tracker() {
         <p style={{ color: T.tealLight, margin: '4px 0 14px', fontSize: '13px' }}>
           {reads.length.toLocaleString()} books on your shelves{undated.length ? ` · ${undated.length.toLocaleString()} read without a date` : ''}
         </p>
+        <button onClick={() => setStarting(true)} style={{ margin: '0 0 12px', padding: '9px 16px', borderRadius: '20px', border: 'none', background: T.gold, color: '#28121f', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '13px' }}>
+          ＋ Start a book
+        </button>
         <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px' }}>
           {years.map(option => (
             <button key={option} onClick={() => setYear(option)} style={{ padding: '6px 14px', borderRadius: '20px', border: 'none', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '13px', fontWeight: 'bold', flexShrink: 0,
@@ -138,6 +210,21 @@ export default function Tracker() {
       </div>
 
       <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '18px', maxWidth: '1100px' }}>
+        {finishedNote && (
+          <div role="status" style={{ ...card, borderColor: T.gold, display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ color: T.white, flex: 1, minWidth: '200px' }}>🎉 <b>{finishedNote.title}</b> is on your shelf! Add your tags while it's fresh?</span>
+            <button onClick={() => { setTagEditing({ work: { id: finishedNote.workId, title: finishedNote.title, primary_author: finishedNote.author }, tags: tagsByWork.get(finishedNote.workId) || null }); setFinishedNote(null) }}
+              style={{ padding: '7px 12px', borderRadius: '8px', border: 'none', background: T.gold, color: '#28121f', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '12px' }}>✎ Add tags</button>
+            <button onClick={() => setFinishedNote(null)} style={{ background: 'none', border: 'none', color: T.muted, cursor: 'pointer', fontSize: '12px', textDecoration: 'underline' }}>Later</button>
+          </div>
+        )}
+
+        <CurrentlyReading items={reading} onFinish={finishBook} onPause={pauseBook} onStart={() => setStarting(true)} onTidy={tidyOld} />
+
+        {duplicates.length > 0 && (
+          <PossibleDuplicates pairs={duplicates} onMerge={(pair, keep) => setSameAs({ book: keep === pair.a ? pair.b : pair.a, preset: keep })} onNotDuplicate={notDuplicate} />
+        )}
+
         <GoalAndNumbers stats={stats} year={year} isThisYear={year === thisYear} editing={editingGoal} onEdit={() => setEditingGoal(true)} onCancel={() => setEditingGoal(false)} onSave={saveGoal} />
 
         <section aria-label={`${year} bookcase`}>
@@ -162,7 +249,16 @@ export default function Tracker() {
 
       {openRead && <SpineDetail read={openRead} onClose={() => setOpenRead(null)} onDate={date => updateDate(openRead.entryId, date)}
         onFormat={format => updateFormat(openRead.entryId, format)} onUnread={status => moveOffShelf(openRead, status)}
+        onSameAs={() => setSameAs({ book: openRead, preset: null })} onRemove={() => removeRead(openRead)}
         onEditTags={() => setTagEditing({ work: { id: openRead.workId, title: openRead.title, primary_author: openRead.author }, tags: openRead.tags })} />}
+      {starting && (
+        <StartBook onClose={() => setStarting(false)}
+          onStarted={() => setReloadKey(key => key + 1)} />
+      )}
+      {sameAs && (
+        <SameBookAs book={sameAs.book} books={myBooks} preset={sameAs.preset} onClose={() => setSameAs(null)}
+          onMerged={() => { setOpenRead(null); setReloadKey(key => key + 1) }} />
+      )}
       {tagEditing && (
         <TagEditor work={tagEditing.work} tags={tagEditing.tags} onClose={() => setTagEditing(null)}
           onSaved={async saved => {
@@ -399,7 +495,7 @@ function UndatedPile({ items, onDate }) {
   )
 }
 
-function SpineDetail({ read, onClose, onDate, onFormat, onUnread, onEditTags }) {
+function SpineDetail({ read, onClose, onDate, onFormat, onUnread, onEditTags, onSameAs, onRemove }) {
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, overflowY: 'auto', padding: '20px' }}>
       <div onClick={e => e.stopPropagation()} style={{ background: T.surface, borderRadius: '20px', maxWidth: '420px', margin: '40px auto', border: `1px solid ${T.goldBorder}`, overflow: 'hidden', fontFamily: 'Georgia, serif' }}>
@@ -442,8 +538,115 @@ function SpineDetail({ read, onClose, onDate, onFormat, onUnread, onEditTags }) 
               <button key={item.value} onClick={() => onUnread(item.value)} style={{ padding: '4px 10px', borderRadius: '12px', border: `1px solid ${T.tealBorder}`, background: 'transparent', color: T.muted, cursor: 'pointer', fontSize: '11px', fontFamily: 'Georgia, serif' }}>{item.icon} {item.label}</button>
             ))}
           </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', borderTop: `1px solid ${T.goldBorder}`, paddingTop: '12px' }}>
+            <span style={{ color: T.subtle, fontSize: '12px', alignSelf: 'center' }}>Duplicate or mistake?</span>
+            <button onClick={onSameAs} style={{ padding: '4px 10px', borderRadius: '12px', border: `1px solid ${T.goldBorder}`, background: 'transparent', color: T.goldLight, cursor: 'pointer', fontSize: '11px', fontFamily: 'Georgia, serif' }}>🔗 Same book as…</button>
+            <button onClick={onRemove} style={{ padding: '4px 10px', borderRadius: '12px', border: `1px solid ${T.goldBorder}`, background: 'transparent', color: T.muted, cursor: 'pointer', fontSize: '11px', fontFamily: 'Georgia, serif' }}>🗑 Remove from my lists</button>
+          </div>
         </div>
       </div>
     </div>
+  )
+}
+
+const smallButton = { padding: '6px 11px', borderRadius: '8px', border: `1px solid ${T.tealBorder}`, background: 'transparent', color: T.tealLight, cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }
+
+// Started in the last 4 months = really reading now; the rest are old "currently reading" leftovers.
+const STALE_DAYS = 120
+function isStale(entry) {
+  if (!entry.started_at) return true
+  return (Date.now() - new Date(entry.started_at).getTime()) / 86400000 > STALE_DAYS
+}
+
+function CurrentlyReading({ items: all, onFinish, onPause, onStart, onTidy }) {
+  const items = all.filter(item => !isStale(item.entry))
+  const stale = all.filter(item => isStale(item.entry))
+  const [showStale, setShowStale] = useState(false)
+  return (
+    <section style={card}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: items.length ? '12px' : 0 }}>
+        <h2 style={{ ...h2, margin: 0, flex: 1 }}>📖 Currently reading</h2>
+        <button onClick={onStart} style={smallButton}>＋ Start a book</button>
+      </div>
+      {!items.length && !stale.length && <p style={{ color: T.subtle, fontSize: '13px', margin: '8px 0 0' }}>Nothing in progress. Tap “Start a book” when you begin one, including Kindle Unlimited and library reads.</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {items.map(item => (
+          <div key={item.entry.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', background: T.card, borderRadius: '12px', padding: '10px', flexWrap: 'wrap' }}>
+            <div style={{ width: '44px', height: '66px', flexShrink: 0, borderRadius: '5px', overflow: 'hidden', background: T.surface, display: 'grid', placeItems: 'center' }}>
+              {item.cover ? <img src={item.cover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : '📕'}
+            </div>
+            <div style={{ flex: 1, minWidth: '150px' }}>
+              <div style={{ color: T.white, fontSize: '14px', fontWeight: 'bold' }}>{item.work.title || 'Untitled'}</div>
+              <div style={{ color: T.tealLight, fontSize: '12px' }}>{item.work.primary_author}</div>
+              <div style={{ color: T.subtle, fontSize: '11px', marginTop: '2px' }}>
+                {item.entry.started_at ? `Started ${formatDate(item.entry.started_at)}` : 'In progress'}{item.entry.read_via ? ` · ${READ_VIA_LABELS[item.entry.read_via]}` : ''}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button onClick={() => onFinish(item)} style={{ ...smallButton, border: 'none', background: T.teal, color: T.white, fontWeight: 'bold' }}>✓ Finished</button>
+              <button onClick={() => onPause(item)} style={{ ...smallButton, color: T.muted, borderColor: T.goldBorder }} aria-label={`Pause or DNF ${item.work.title}`}>⏸</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {stale.length > 0 && (
+        <div style={{ marginTop: '12px', borderTop: `1px solid ${T.goldBorder}`, paddingTop: '10px' }}>
+          <button onClick={() => setShowStale(value => !value)} aria-expanded={showStale} style={{ background: 'none', border: 'none', padding: 0, color: T.muted, cursor: 'pointer', fontSize: '13px', fontFamily: 'Georgia, serif', textAlign: 'left' }}>
+            🧹 {stale.length} older books still marked “in progress” (mostly from Goodreads) {showStale ? '▴' : '▾'}
+          </button>
+          {showStale && (
+            <div style={{ marginTop: '8px' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                <button onClick={() => { if (window.confirm(`Move all ${stale.length} back to Want to read?`)) onTidy(stale, 'want_to_read') }} style={smallButton}>Move all back to Want to read</button>
+                <button onClick={() => { if (window.confirm(`Mark all ${stale.length} as DNF / paused?`)) onTidy(stale, 'paused_dnf') }} style={{ ...smallButton, color: T.muted, borderColor: T.goldBorder }}>Mark all DNF / paused</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {stale.map(item => (
+                  <div key={item.entry.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '6px 8px', background: T.card, borderRadius: '8px' }}>
+                    <span style={{ flex: 1, minWidth: '150px', color: T.white, fontSize: '13px' }}>{item.work.title || 'Untitled'} <span style={{ color: T.muted, fontSize: '11px' }}>{item.work.primary_author}</span></span>
+                    <button onClick={() => onTidy([item], 'want_to_read')} style={{ ...smallButton, padding: '4px 8px', fontSize: '11px' }}>🔖 TBR</button>
+                    <button onClick={() => onTidy([item], 'read')} title="Goes to 'Read, date not set' so you can add the date" style={{ ...smallButton, padding: '4px 8px', fontSize: '11px' }}>✓ Read</button>
+                    <button onClick={() => onTidy([item], 'paused_dnf')} style={{ ...smallButton, padding: '4px 8px', fontSize: '11px', color: T.muted, borderColor: T.goldBorder }}>⏸ DNF</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function PossibleDuplicates({ pairs, onMerge, onNotDuplicate }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section style={{ ...card, borderColor: '#b08d57' }}>
+      <button onClick={() => setOpen(value => !value)} aria-expanded={open} style={{ ...h2, margin: 0, background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
+        🔍 Possible duplicates ({pairs.length}) {open ? '▴' : '▾'}
+      </button>
+      {open && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '10px' }}>
+          <p style={{ color: T.subtle, fontSize: '12px', margin: 0 }}>These look like the same book counted twice. Merge them, or tell me they're different.</p>
+          {pairs.map(pair => {
+            const keep = betterOfPair(pair.a, pair.b)
+            return (
+              <div key={pair.key} style={{ background: T.card, borderRadius: '12px', padding: '10px' }}>
+                <div style={{ color: T.subtle, fontSize: '11px', marginBottom: '6px' }}>{pair.reason}</div>
+                {[pair.a, pair.b].map(read => (
+                  <div key={read.workId} style={{ color: T.white, fontSize: '13px', marginBottom: '4px' }}>
+                    {read.title} <span style={{ color: T.muted, fontSize: '12px' }}>{read.author ? `· ${read.author}` : ''} · {formatDate(read.finishedAt)}</span>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                  <button onClick={() => onMerge(pair, keep)} style={{ ...smallButton, border: 'none', background: T.teal, color: T.white, fontWeight: 'bold' }}>🔗 Merge…</button>
+                  <button onClick={() => onNotDuplicate(pair)} style={{ ...smallButton, color: T.muted, borderColor: T.goldBorder }}>Not a duplicate</button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
   )
 }

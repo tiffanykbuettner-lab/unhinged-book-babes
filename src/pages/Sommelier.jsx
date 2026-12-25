@@ -7,6 +7,8 @@ import { SPICE_LABELS, TAG_VOCABULARY } from '../lib/tagVocabulary'
 import { CHIP_GROUPS, chipId, chipLabel, shortlist, toCandidatePayload, tagSummary } from '../lib/sommelierPicks'
 import BookTagging from '../components/BookTagging'
 import RecheckTags from '../components/RecheckTags'
+import TagEditor from '../components/TagEditor'
+import { setReadingStatus, daysFromToday } from '../lib/readingStatus'
 
 const panel = {
   background: T.surface,
@@ -78,6 +80,8 @@ export default function Sommelier() {
   const [lovedWorkIds, setLovedWorkIds] = useState([])
   const [picks, setPicks] = useState([])
   const [lastCost, setLastCost] = useState(null)
+  const [pickDone, setPickDone] = useState({}) // workId -> what you did with that pick
+  const [tagEditing, setTagEditing] = useState(null)
 
   async function loadTags() {
     const { tagsByWork: loaded } = await loadBookTags()
@@ -100,7 +104,7 @@ export default function Sommelier() {
             .select('id, title, primary_author, series_name, series_position, description, cover_image_url, audiobook_status, narrators, audio_checked_at')
             .order('title', { ascending: true }).order('id', { ascending: true })),
           fetchAll(() => supabase.from('tbr_entries')
-            .select('id, user_id, work_id, status, priority, user_notes, added_via')
+            .select('id, user_id, work_id, status, priority, user_notes, added_via, started_at, finished_at, read_format, read_via, snoozed_until')
             .eq('user_id', user.id).order('id', { ascending: true })),
           fetchAll(() => supabase.from('owned_copies')
             .select('work_id, edition_id').eq('owner_id', user.id).order('id', { ascending: true })),
@@ -227,6 +231,7 @@ export default function Sommelier() {
     setError('')
     setNotice('')
     setPicks([])
+    setPickDone({})
 
     const wantsAudio = preferredFormat === 'audible'
     const audioFilters = { narration: wantsAudio ? narration : [], narrator: wantsAudio ? narrator.trim() : '' }
@@ -525,18 +530,50 @@ export default function Sommelier() {
             Your next-read shortlist
           </h2>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '16px' }}>
-            {picks.map(({ item, why }) => <PickCard key={item.id} item={item} why={why} />)}
+            {picks.map(({ item, why }) => <PickCard key={item.id} item={item} why={why} done={pickDone[item.id]} onAction={kind => pickAction(kind, item)} onEditTags={() => setTagEditing(item)} />)}
           </div>
           {lastCost != null && (
             <p style={{ color: T.subtle, fontSize: '11px', marginTop: '14px' }}>This recommendation used about ${lastCost.toFixed(3)} of AI.</p>
           )}
         </section>
       )}
+      {tagEditing && (
+        <TagEditor work={tagEditing} tags={tagsByWork.get(tagEditing.id) || null} onClose={() => setTagEditing(null)}
+          onSaved={async () => { await loadTags(); setTagEditing(null) }} />
+      )}
     </section>
   )
+
+  // What you did with a pick: start reading, already read, not feeling it (or undo that)
+  async function pickAction(kind, item) {
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      const existing = entries.find(entry => entry.work_id === item.id)
+      let saved
+      if (kind === 'start' || kind === 'read') {
+        saved = await setReadingStatus({ userId: user.id, workId: item.id, status: kind === 'start' ? 'currently_reading' : 'read', existing })
+      } else {
+        const snoozed_until = kind === 'pass' ? daysFromToday(60) : null
+        const { data, error: saveError } = await supabase.from('tbr_entries').update({ snoozed_until }).eq('id', existing.id)
+          .select('id, user_id, work_id, status, priority, user_notes, added_via, started_at, finished_at, read_format, read_via, snoozed_until').single()
+        if (saveError) throw saveError
+        saved = data
+      }
+      setEntries(current => current.map(entry => (entry.id === saved.id ? { ...entry, ...saved } : entry)))
+      setPickDone(current => ({ ...current, [item.id]: kind === 'unpass' ? undefined : kind }))
+    } catch (err) {
+      setError(err.message || 'Could not save that.')
+    }
+  }
 }
 
-function PickCard({ item, why }) {
+const PICK_DONE = {
+  start: '📖 Started today! It\'s on your Tracker under Currently reading.',
+  read: '✓ Marked as read today. You can change the date on your Tracker.',
+  pass: '👎 Got it. I\'ll leave this one out of your picks for 2 months.',
+}
+
+function PickCard({ item, why, done, onAction, onEditTags }) {
   const edition = item.editions.find(candidate => candidate.cover_image_url) || item.editions[0]
   const tags = item.tags
   const chipsShown = tags ? [...tags.genre, ...tags.trope].slice(0, 5) : []
@@ -572,7 +609,24 @@ function PickCard({ item, why }) {
         {(!tags || tags.unsure) && (
           <div style={{ fontSize: '11px', color: T.subtle }}>Lightly tagged: the AI didn't recognise this book, so its tags come from the description only.</div>
         )}
+        <div style={{ marginTop: 'auto', paddingTop: '8px', borderTop: `1px solid ${T.goldBorder}` }}>
+          {done ? (
+            <div role="status" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ color: T.goldLight, fontSize: '13px', flex: 1, minWidth: '180px' }}>{PICK_DONE[done]}</span>
+              {done === 'pass' && <button onClick={() => onAction('unpass')} style={{ background: 'none', border: 'none', color: T.tealLight, cursor: 'pointer', fontSize: '12px', textDecoration: 'underline' }}>Undo</button>}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button onClick={() => onAction('start')} style={{ ...pickButton, background: T.teal, color: T.white, border: 'none', fontWeight: 700 }}>📖 Start reading</button>
+              <button onClick={() => onAction('read')} style={pickButton}>✓ Already read</button>
+              <button onClick={() => onAction('pass')} style={pickButton}>👎 Not feeling it</button>
+              <button onClick={onEditTags} style={pickButton}>✎ Tags</button>
+            </div>
+          )}
+        </div>
       </div>
     </article>
   )
 }
+
+const pickButton = { padding: '7px 10px', borderRadius: '9px', border: `1px solid ${T.goldBorder}`, background: 'transparent', color: T.goldLight, cursor: 'pointer', fontSize: '12px', fontFamily: 'Georgia, serif' }
