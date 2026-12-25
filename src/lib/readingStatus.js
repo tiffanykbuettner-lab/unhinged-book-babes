@@ -28,7 +28,24 @@ export function statusChanges(status, existing = {}, { finishedAt, readFormat } 
   return changes
 }
 
-export const ENTRY_FIELDS = 'id, user_id, work_id, status, started_at, finished_at, read_format, priority, user_notes, added_via'
+export const ENTRY_FIELDS = 'id, user_id, work_id, status, started_at, finished_at, read_format, read_via, snoozed_until, priority, user_notes, added_via'
+
+// How you're reading a book. Kindle Unlimited, library and borrowed books are not owned.
+export const READ_VIA = [
+  { value: 'kindle_unlimited', label: 'Kindle Unlimited', icon: '📲', format: 'ebook' },
+  { value: 'library', label: 'Library / Libby', icon: '🏛', format: 'ebook' },
+  { value: 'audible_plus', label: 'Audible Plus', icon: '🎧', format: 'audiobook' },
+  { value: 'borrowed', label: 'Borrowed', icon: '🤝', format: 'paperback' },
+  { value: 'owned', label: 'I own it', icon: '📚', format: null },
+]
+export const READ_VIA_LABELS = Object.fromEntries(READ_VIA.map(item => [item.value, item.label]))
+
+// A date n days from today (YYYY-MM-DD)
+export function daysFromToday(n, now = new Date()) {
+  const date = new Date(now)
+  date.setDate(date.getDate() + n)
+  return todayISO(date)
+}
 
 // Saves a book's status (adds it to your list if it isn't there yet). Returns the saved entry.
 export async function setReadingStatus({ userId, workId, status, existing, finishedAt, readFormat }) {

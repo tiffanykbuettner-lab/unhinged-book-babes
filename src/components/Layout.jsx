@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { T } from '../lib/theme'
+import StartBook from './StartBook'
 
 // "primary" pages sit in the phone's bottom bar; the rest live under "More".
 // On a computer every page shows in the sidebar.
@@ -33,6 +34,7 @@ const linkClass = extra => ({ isActive }) => `app-nav-link${extra}${isActive ? '
 
 export default function Layout() {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [starting, setStarting] = useState(false)
   const { pathname } = useLocation()
   const moreItems = navItems.filter(item => !item.primary)
   const onMorePage = moreItems.some(item => pathname === item.to || pathname.startsWith(`${item.to}/`))
@@ -98,6 +100,11 @@ export default function Layout() {
         <>
           <div className="app-more-backdrop" onClick={() => setMoreOpen(false)} aria-hidden="true" />
           <nav id="app-more-sheet" className="app-more-sheet" aria-label="More pages">
+            <button type="button" onClick={() => { setMoreOpen(false); setStarting(true) }} className="app-nav-link app-more-link"
+              style={{ background: 'none', border: 'none', width: '100%', textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>
+              <span className="app-nav-icon" aria-hidden="true"><BookOpen size={18} strokeWidth={1.8} /></span>
+              <span>Start a book</span>
+            </button>
             {moreItems.map(({ to, label, Icon }) => (
               <NavLink key={to} to={to} onClick={() => setMoreOpen(false)} className={linkClass(' app-more-link')}>
                 <span className="app-nav-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>
@@ -106,6 +113,11 @@ export default function Layout() {
             ))}
           </nav>
         </>
+      )}
+
+      {starting && (
+        <StartBook onClose={() => setStarting(false)}
+          onStarted={() => window.dispatchEvent(new Event('bookcellar:reading-changed'))} />
       )}
 
       <main className="app-main">

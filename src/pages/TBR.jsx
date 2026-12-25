@@ -9,6 +9,8 @@ import TBRDiscoveries from '../components/TBRDiscoveries'
 import { statusChanges } from '../lib/readingStatus'
 import TagEditor from '../components/TagEditor'
 import AddToTbrDialog from '../components/AddToTbrDialog'
+import StartBook from '../components/StartBook'
+import SameBookAs from '../components/SameBookAs'
 
 const statuses = [
   { value: 'all', label: 'All books' },
@@ -56,6 +58,8 @@ export default function TBR() {
   const [notice, setNotice] = useState('')
   const [editingWork, setEditingWork] = useState(null)
   const [boughtWork, setBoughtWork] = useState(null)
+  const [starting, setStarting] = useState(false)
+  const [sameAsWork, setSameAsWork] = useState(null)
 
   async function loadData() {
     setLoading(true)
@@ -118,6 +122,13 @@ export default function TBR() {
 
   useEffect(() => {
     loadData()
+  }, [])
+
+  // "Start a book" from the More menu: refresh
+  useEffect(() => {
+    const refresh = () => { loadData() }
+    window.addEventListener('bookcellar:reading-changed', refresh)
+    return () => window.removeEventListener('bookcellar:reading-changed', refresh)
   }, [])
 
   const entriesByWork = useMemo(
@@ -262,6 +273,9 @@ export default function TBR() {
         <p style={{ color: T.subtle, fontSize: '13px', marginTop: '12px' }}>
           {entries.length} {entries.length === 1 ? 'book' : 'books'} on your TBR · {ownedIds.size} owned works in your catalog
         </p>
+        <button type="button" onClick={() => setStarting(true)} style={{ marginTop: '8px', padding: '9px 16px', borderRadius: '20px', border: 'none', background: T.gold, color: '#28121f', fontWeight: 'bold', cursor: 'pointer', fontSize: '13px' }}>
+          ＋ Start a book
+        </button>
       </header>
 
       {error && (
@@ -429,6 +443,14 @@ export default function TBR() {
                         >
                           {isBusy ? 'Saving…' : 'Remove from TBR'}
                         </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setSameAsWork(work)}
+                          style={{ background: 'none', border: 'none', padding: 0, color: T.subtle, fontSize: '12px', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: '3px', alignSelf: 'flex-start' }}
+                        >
+                          🔗 Duplicate? Same book as…
+                        </button>
                       </>
                     ) : (
                       <button
@@ -459,6 +481,20 @@ export default function TBR() {
             setBoughtWork(null)
             await loadData()
           }}
+        />
+      )}
+      {starting && (
+        <StartBook onClose={() => setStarting(false)} onStarted={(entry, book) => { setNotice(`📖 Started ${book?.title || 'your book'} today. It's on your Tracker.`); loadData() }} />
+      )}
+      {sameAsWork && (
+        <SameBookAs
+          book={{ workId: sameAsWork.id, title: sameAsWork.title, author: sameAsWork.primary_author || '', status: entriesByWork.get(sameAsWork.id)?.status }}
+          books={entries.map(entry => {
+            const work = works.find(item => item.id === entry.work_id) || {}
+            return { workId: entry.work_id, title: work.title || 'Untitled', author: work.primary_author || '', status: entry.status, finishedAt: entry.finished_at }
+          })}
+          onClose={() => setSameAsWork(null)}
+          onMerged={async () => { setNotice('Merged into one book. 🔗'); await loadData() }}
         />
       )}
       {editingWork && (
